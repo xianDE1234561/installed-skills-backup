@@ -10,9 +10,9 @@ For a static-to-Worker migration, prepare the starter separately and port existi
 
 ## Preview
 
-For a supervised preview failure, read the log tail from `sites-preview start`, then run `sites-preview status`. Follow the [managed preview](preview/managed.md) for the supported server and browser entry points. Portable previews follow [local preview](preview/local.md).
+For managed preview failures, read the `sites-preview start` error and `sites-preview status` output. Follow [managed preview](preview/managed.md); stop before restarting after a repair. Portable previews follow [local preview](preview/local.md).
 
-Repair identified source or configuration defects before publishing and retain proven compatibility repairs. Retry preview only after a concrete repair or evidence of infrastructure recovery. An unavailable supervisor, browser, or static-preview dependency is an environment limitation; do not replace managed infrastructure or change working application code to compensate. Report browser QA as unverified and continue with appropriate checks and publishing unless passing browser QA is a publication condition.
+Repair identified source or configuration defects before publishing; retain proven compatibility repairs. Retry preview only after a concrete repair or evidence of infrastructure recovery. Missing CLI, daemon, browser routing, or static-preview dependencies are environment limitations. For managed previews, do not replace infrastructure, change network permissions, bypass the sandbox, or modify working application code to compensate. Report browser QA as unverified and continue appropriate checks and publishing unless passing browser QA is required.
 
 ## Continue or Report
 

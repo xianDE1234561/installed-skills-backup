@@ -46,8 +46,8 @@ This can change layout. Use only when the user wants style-driven spacing/indent
 python scripts/style_normalize.py input.docx out_normalized.docx --clear_paragraph_format
 ```
 
-### C) Enforce a simple heading spacing rule
-Useful when headings are visually inconsistent (space-after drift):
+### C) Apply 6 pt after every heading
+Use this option only when the brief calls for uniform 6 pt spacing after every heading. For mixed heading levels or section breaks, follow [paragraph and heading spacing](../SKILL.md#new-document-default-styles).
 ```bash
 python scripts/style_normalize.py input.docx out_normalized.docx --enforce_heading_spacing
 ```

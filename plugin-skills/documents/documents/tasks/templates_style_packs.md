@@ -9,7 +9,7 @@ A Word template is mostly:
 - `word/theme/theme1.xml` (colors/fonts)
 - optional: `word/fontTable.xml`, `word/numbering.xml`
 
-Direct formatting (manual bold/size/etc. on runs) can override style packs and cause inconsistent results.
+This workflow applies a requested style pack to an existing report. To create from a supplied document template, copy that document and preserve its content patterns instead. Direct formatting (fonts, bold, size, and other run properties) can be an intentional part of the template; copying named styles alone does not preserve it. See [format-preserving replacement](create_edit.md#preserve-template-formatting-when-replacing-text).
 
 ## Steps
 1. Apply the template parts to your doc:
@@ -30,5 +30,5 @@ Direct formatting (manual bold/size/etc. on runs) can override style packs and c
 
 ## Pitfalls
 - Style packs can change pagination. That’s expected.
-- If the report contains heavy direct formatting, consider normalizing by re-applying paragraph styles (Heading 1/2/3, Normal) before applying the template.
+- Do not remove direct formatting from a supplied template unless the user requested that restyling.
 - Custom style IDs in the target may be overwritten.

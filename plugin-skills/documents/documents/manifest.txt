@@ -25,6 +25,7 @@ tasks/equations.md
 tasks/toc_workflow.md
 tasks/multi_doc_merge.md
 manifest.txt
+references/template-elicitation.md
 ooxml/comments.md
 ooxml/rels_and_content_types.md
 ooxml/tracked_changes.md
@@ -69,8 +70,12 @@ scripts/set_protection.py
 SKILL.md
 render_docx.py
 writing_quality.md
+style_guidelines.md
 scripts/table_geometry.py
-scripts/google_docs_title_sanitize.py
-container_tools/mark_artifact_operation_started.mjs
 template-distill.md
 template-create.md
+references/finance.md
+references/consulting.md
+references/gtm.md
+references/legal-tax.md
+scripts/finish_word_chart.py

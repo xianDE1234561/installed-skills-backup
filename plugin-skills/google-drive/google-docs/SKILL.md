@@ -7,6 +7,8 @@ description: Create and edit native Google Docs through connected tools.
 
 Create and edit native Google Docs through connector tools, which handle authentication. For content edits, `batch_update_document` calls Google’s `documents.batchUpdate` API. Verify connector capabilities before claiming a feature is unsupported.
 
+When creating or editing content that names people, use real people tags (native `person` chips) by default; do not wait for the user to ask for `@` mentions. Resolve identities and verify the chips using the native smart-chip rules below. Respect explicit plain-text or verbatim-output requests and keep changes within the requested edit scope.
+
 ## Choose the route
 
 - **New document:** create a native Google Doc with the Drive create action and `application/vnd.google-apps.document`.
@@ -15,6 +17,23 @@ Create and edit native Google Docs through connector tools, which handle authent
 - **Convert Word to Google Docs:** only when the user supplies a Word file and asks to convert it. Call `mcp__codex_apps__google_drive_import_document` with `source_file` set to its absolute local path, the desired `title`, and `upload_mode: "native_google_docs"`. Preserve the source file. Verify the response identifies a native Google Doc (`application/vnd.google-apps.document`) and supplies its ID or URL, then read it back to check content, headings, lists, tables, and embedded elements against the source. When layout fidelity matters, compare an exported PDF with the source rendering. Repair conversion drift with scoped edits that preserve the source formatting, and report any remaining fidelity loss.
 
 Place new documents and template copies in `ChatGPT` at My Drive root unless the user specifies another location. Edit existing documents in place.
+
+## Writing style
+
+Write for the document’s intended audience and purpose. Default to using natural, concise, and clear writing. Do not describe your search or review process, report how many items you reviewed, or list evaluation criteria unless the user explicitly asks for those details or if they are necessary to avoid a misleading answer.
+
+When revising, preserve the author’s voice. For formatting-only requests, keep the original wording exactly.
+
+Avoid decorative dot separators throughout authored text. Use words, commas, semicolons or line breaks, and native formatting for lists. Preserve meaningful punctuation, mathematical notation and exact quotations.
+
+## Citations and source links inside the Google Doc
+
+Follow the user’s requested citation style. Otherwise, follow the convention in the existing document, template, or supplied example. When choosing a style, consider the document’s purpose and audience.
+
+- For everyday documents, including internal memos, project updates, and working drafts, use direct hyperlinks. Link each distinct source once, at the first substantive claim it supports. Repeat the link only if a later section would otherwise leave the reader unsure which source supports a claim. Use the source name or a short phrase from the claim as the link text. Point to the relevant passage when possible. If a bullet names several sources, link each name to its own source. If there’s no link the reader can use, give a short source title and locator.
+- For formal documents where readers expect a bibliographic record, such as a research report prepared for publication, use Chicago-style citations in native Google Docs footnotes. Place the footnote immediately after the supported claim. Include the author or organization, source title (linked when available), and relevant page, section, or worksheet rows.
+
+Cite sourced facts at first use. One link or note can cover related claims from the same source. Repeat citations only when needed to make attribution clear. Do not append full-size source labels to paragraphs or bullets. Never paste chat-only citation markup, such as `:codex-file-citation{...}` into the Google Doc.
 
 ## Edit without losing structure
 
@@ -26,30 +45,51 @@ Place new documents and template copies in `ChatGPT` at My Drive root unless the
 4. Use `write_control.requiredRevisionId` for edits that should fail on concurrent changes. Use a returned revision for the next guarded batch when available. Read again only when a later edit needs positions or native IDs you cannot reliably derive, a revision conflict occurs, or a write outcome is uncertain; reconcile that outcome before retrying. Do not read after every tool call.
 5. After the planned edits, read back the changed area once to verify content, location, native element types, and preservation of nearby structure. Use PDF rendering when page fit or image placement matters; connector metadata alone cannot prove rendered layout. Export and inspect the relevant PDF pages for that check; HTML and thumbnails do not prove page fit.
 
-### Formatting and native features
+## Formatting
 
-For new documents, use Google Docs’ supplied named styles, fonts, spacing, and margins unless the user requests a different design. Use `TITLE` for a visible title, `HEADING_1` for main sections, and `HEADING_2` for subsections; keep peer sections at the same level. For existing documents and template copies, preserve their formatting and match nearby peers when adding content.
+For new documents, start with Google Docs’ supplied named styles, fonts, and margins. Unless the user or style guide specifies otherwise, use these defaults.
 
-Use named paragraph styles for headings and native list requests for lists. Set only `namedStyleType` for a heading unless the user requests overrides or a sampled peer requires them. Changing a paragraph to `NORMAL_TEXT` may leave explicit character formatting intact; reset unintended inherited styling on inserted body text to match its intended body style.
+- Choose heading levels by document structure. Reserve `SUBTITLE` for an optional line beneath the document title, and use `HEADING_2` for subsections within a `HEADING_1` section.
+- Apply the named paragraph style first to preserve the document outline and navigation. Then set only the font size, using 22 pt for `TITLE`, 13 pt for `SUBTITLE`, 18 pt for `HEADING_1`, and 16 pt for `HEADING_2`.
+- Separate body paragraphs with a single paragraph break and set `paragraphStyle.spaceBelow` to 6 pt. Preserve the spacing of headings, lists, tables, and code.
 
-Smart chips are optional unless requested or needed to match an existing field. Preserve chips, links, and controls outside the edit scope rather than converting them globally.
+For an existing document or template, preserve its typography and match nearby headings.
 
-### Dropdowns
+Use named paragraph styles for headings. Set `namedStyleType` first, then change only the font size of the title, subtitle, or heading text, excluding its final newline. Preserve the heading’s text color and weight unless the user or style guide explicitly specifies otherwise. In `updateTextStyle`, send only `textStyle.fontSize` with `fields: "fontSize"`. Leave `foregroundColor`, `bold`, and `weightedFontFamily` unset so the named style or template continues to control them. Changing a paragraph to `NORMAL_TEXT` may leave explicit character formatting intact; reset unintended inherited styling on inserted body text to match its intended body style.
 
-Preserve dropdowns when editing nearby content. To create or update them, pass dropdown request objects to the connector's `batch_update_document` tool; see the [dropdown example and readback checks](references/reference-smart-chips-and-building-blocks.md#dropdowns).
+Use bold for a short label, key question, or decision readers need to find quickly. Use italics for light emphasis or a brief aside. Style just the words that need emphasis, leaving the surrounding explanation in regular text.
+
+Consolidate genuinely comparable repeated records into a readable native table.
+
+Format exact code literals and identifiers in monospace, preserving any existing link.
+
+## Bulleted and numbered lists
+
+- **Use bullets when order doesn’t matter.** Good examples are open questions, risks to discuss, or materials to bring.
+- **Use numbers when order or reference matters.** Number the steps in a procedure, criteria a reviewer will score, or findings that correspond to numbered questions in the source.
+
+Use native Google Docs lists so numbering updates when items move. If each item introduces a section rather than a list entry, preserve the document’s heading hierarchy.
+
+## Smart chips and dropdowns
+
+- **People chips identify relevant people in content being created or edited.** Resolve a unique verified email from supplied sources, existing chips, or a targeted lookup with available connected profile/directory tools, then use a `person` chip with `insertPerson`. If no unique verified email can be resolved, preserve the name as plain text and disclose unresolved names; never guess an address. A literal `@Name` or `mailto:` link is not a people chip. A people tag does not authorize changing file sharing or sending a separate notification.
+- **Date and resource chips identify a specific date or Google resource.** Use one when requested, when matching a template, or when it makes a working field more useful: a date chip for a deadline or a file chip for a source document. Use a verified date or supported URL. In ordinary prose, plain text or a descriptive link is usually clearer.
+- **Dropdowns let an editor choose from a defined set of values.** Use one for a field people will maintain, such as review status with “Draft,” “In review,” and “Approved.” To update one entry, change its selection. Edit the shared option list only when the user wants the choices themselves changed.
+
+Preserve existing chips, dropdowns, and links outside the edit. Use the [native requests and readback checks](references/reference-smart-chips-and-building-blocks.md) to verify the chip’s value or the dropdown’s selected option.
 
 ## References: read as needed
 
 | When to read | Reference |
 | --- | --- |
 | Composing requests for text, formatting, lists, tables, hyperlinks, or images | [Connector examples](references/reference-direct-request-composition.md) |
-| Working with smart chips, dropdowns, or existing building blocks | [Smart chips, dropdowns, and building blocks](references/reference-smart-chips-and-building-blocks.md) |
+| Authoring people references or working with smart chips, dropdowns, or existing building blocks | [Smart chips, dropdowns, and building blocks](references/reference-smart-chips-and-building-blocks.md) |
 | Creating Calendar-backed meeting notes using a complete request example | [Meeting-notes example](references/reference-meeting-notes-direct.md) |
 | Using the optional helper to inspect a large or complex document response | [File-backed read helper](references/reference-trusted-read-wrapper.md) |
 
 ## Output delivery
 
-These citation directives are only for the final chat response to the user. Never insert them into the Google Doc. For source references inside the document, use ordinary hyperlinks or the citation style requested by the user.
+These citation directives are only for the final chat response to the user. Never insert them into the Google Doc. For source references inside the document, follow [Citations and source links inside the Google Doc](#citations-and-source-links-inside-the-google-doc).
 
 - **`purpose="output"`:** use for each final Google Doc created or edited for the user. Cite it exactly once, on its own line in its own paragraph, outside prose and list items. Briefly describe the result separately without repeating its filename, path, or link. Do not use output citations for unchanged files or read-only answers.
 - **`purpose="source"`:** use for each document whose contents you summarize or use to support an answer. Place the citation inline where the document is referenced, in place of its filename. Do not write the filename separately and append its citation. Files merely inspected but not used in the answer need no citation.

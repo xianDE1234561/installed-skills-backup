@@ -35,12 +35,12 @@ await tools.mcp__codex_apps__google_drive_batch_update_document({
 
 ## Insert a section
 
-Insert a section at the resolved paragraph position. For a new document, use Heading 1 for main sections and Heading 2 for subsections. For an existing document, match its hierarchy and peer headings.
+Insert a section at the resolved paragraph position. For a new document, this example uses a semantic Heading 2 at 13 pt and adds 6 pt after body paragraphs. For an existing document, match its heading hierarchy and paragraph spacing.
 
 ```js
 const headingText = "Launch risks\n";
 const bodyText = "Risk one.\nRisk two.\n";
-const headingStyle = "HEADING_1"; // Main section level; use HEADING_2 for subsections and match peers when editing.
+const headingStyle = "HEADING_2";
 await tools.mcp__codex_apps__google_drive_batch_update_document({
   "document_id": documentId,
   "write_control": {
@@ -67,6 +67,28 @@ await tools.mcp__codex_apps__google_drive_batch_update_document({
           "namedStyleType": headingStyle
         },
         "fields": "namedStyleType"
+      }
+    },
+    {
+      "updateTextStyle": {
+        "range": {
+          "startIndex": insertionIndex,
+          "endIndex": insertionIndex + headingText.length - 1,
+          "tabId": tabId
+        },
+        "textStyle": { "fontSize": { "magnitude": 13, "unit": "PT" } },
+        "fields": "fontSize"
+      }
+    },
+    {
+      "updateParagraphStyle": {
+        "range": {
+          "startIndex": insertionIndex + headingText.length,
+          "endIndex": insertionIndex + headingText.length + bodyText.length - 1,
+          "tabId": tabId
+        },
+        "paragraphStyle": { "spaceBelow": { "magnitude": 6, "unit": "PT" } },
+        "fields": "spaceBelow"
       }
     }
   ]

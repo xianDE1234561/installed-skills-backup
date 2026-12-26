@@ -57,4 +57,4 @@ Focus on:
   - To verify comments, do a structural check (see `ooxml/comments.md`) or use `pandoc --track-changes=all` to confirm comment markup is present.
 
 ## If the doc is huge
-Render and inspect key pages first (title, TOC, sections with tables, appendices), then spot-check.
+For a read-only review, inspect the pages needed to answer the request, including the surrounding context. After creating or editing a file, follow the [final render check](../SKILL.md#review-and-delivery).

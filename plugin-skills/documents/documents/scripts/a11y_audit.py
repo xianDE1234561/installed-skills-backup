@@ -177,6 +177,36 @@ def audit_tables(root: etree._Element, part: str) -> list[Finding]:
     return findings
 
 
+def audit_selected_headers(root: etree._Element, indices: set[int]) -> list[Finding]:
+    """Audit declared header-bearing tables in the main body, in document order."""
+    tables = root.xpath("w:body//w:tbl", namespaces=NS)
+    if any(index < 1 or index > len(tables) for index in indices):
+        raise ValueError(f"Body table index outside the available range (1–{len(tables)})")
+    findings = []
+    for index in sorted(indices):
+        table = tables[index - 1]
+        # Only the first row can start a contiguous run of repeated headers.
+        first = table.find("w:tr", namespaces=NS)
+        flag = first.find("w:trPr/w:tblHeader", namespaces=NS) if first is not None else None
+        if flag is not None and flag.get(f"{{{W_NS}}}val", "true") in {"true", "1", "on"}:
+            continue
+        findings.append(Finding(
+            severity="medium",
+            kind="table_no_header_row",
+            message="Declared body data table lacks an enabled first-row repeat flag",
+            context={"part": "word/document.xml", "table": index},
+        ))
+    return findings
+
+
+def _body_table_indices(value: str) -> set[int]:
+    if value == "none":
+        return set()
+    if not re.fullmatch(r"[1-9][0-9]*(?:,[1-9][0-9]*)*", value):
+        raise argparse.ArgumentTypeError("Use one-based indices, e.g. 1,3, or 'none'")
+    return {int(piece) for piece in value.split(",")}
+
+
 def _visible_text_for_hyperlink(h: etree._Element) -> str:
     return "".join([t.text or "" for t in h.xpath(".//w:t", namespaces=NS)]).strip()
 
@@ -257,7 +287,7 @@ def _fix_table_headers_first_row(root: etree._Element) -> int:
     return changed
 
 
-def audit_docx(path: str) -> dict[str, Any]:
+def audit_docx(path: str, body_data_tables: set[int] | None = None) -> dict[str, Any]:
     with zipfile.ZipFile(path, "r") as z:
         rels_map = _load_document_rels(z)
         parts = _iter_story_parts(z)
@@ -266,7 +296,10 @@ def audit_docx(path: str) -> dict[str, Any]:
             root = _read_xml(z, part)
             findings += audit_headings(root, part)
             findings += audit_images_alt(root, part)
-            findings += audit_tables(root, part)
+            if body_data_tables is None:
+                findings += audit_tables(root, part)
+            elif part == "word/document.xml":
+                findings += audit_selected_headers(root, body_data_tables)
             findings += audit_hyperlinks(root, part)
     out = {
         "file": path,
@@ -323,6 +356,10 @@ def main() -> None:
     ap.add_argument("in_docx")
     ap.add_argument("--fix_image_alt", choices=["from_filename"], help="Apply safe image alt fix")
     ap.add_argument("--fix_table_headers", choices=["first_row"], help="Mark first row as header")
+    ap.add_argument(
+        "--audit_body_data_tables", type=_body_table_indices, metavar="N[,N...]|none",
+        help="Audit repeat flags only on declared main-body tables (one-based, document order)",
+    )
     ap.add_argument("--out", help="Write fixed DOCX")
     ap.add_argument(
         "--out_json",
@@ -333,6 +370,8 @@ def main() -> None:
     )
     args = ap.parse_args()
 
+    if args.audit_body_data_tables is not None and (args.fix_image_alt or args.fix_table_headers):
+        ap.error("--audit_body_data_tables is read-only; run any explicit repair separately")
     if (args.fix_image_alt or args.fix_table_headers) and not args.out:
         raise SystemExit("--out is required when applying fixes")
 
@@ -340,9 +379,13 @@ def main() -> None:
         stats = apply_fixes(args.in_docx, args.out, args.fix_image_alt, args.fix_table_headers)
         print(f"[OK] wrote {args.out} | {stats}")
 
-    report = audit_docx(
-        args.out if (args.out and (args.fix_image_alt or args.fix_table_headers)) else args.in_docx
-    )
+    target = args.out if (args.out and (args.fix_image_alt or args.fix_table_headers)) else args.in_docx
+    try:
+        report = audit_docx(target, args.audit_body_data_tables)
+    except ValueError as exc:
+        if args.audit_body_data_tables is None:
+            raise
+        ap.error(str(exc))
 
     if args.out_json:
         with open(args.out_json, "w", encoding="utf-8") as f:
@@ -361,10 +404,13 @@ def main() -> None:
         print(json.dumps(report, indent=2, ensure_ascii=False))
 
     # Exit codes:
-    #  - 0: no high-severity findings
-    #  - 1: high-severity findings present
+    #  - 0: no high-severity or selected data-header findings
+    #  - 1: high-severity finding or missing repeat flag on a selected data table
     #  - 2: reserved for argparse/usage errors
-    if report["counts"]["high"] > 0:
+    selected_header_missing = args.audit_body_data_tables is not None and any(
+        issue["kind"] == "table_no_header_row" for issue in report["findings"]
+    )
+    if report["counts"]["high"] > 0 or selected_header_missing:
         raise SystemExit(1)
 
 

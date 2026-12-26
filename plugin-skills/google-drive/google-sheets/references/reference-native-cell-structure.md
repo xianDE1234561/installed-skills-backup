@@ -1,6 +1,6 @@
 # Native Cell And Table Consistency
 
-Read before extending populated rows or columns.
+Read before extending populated rows or columns, or authoring people references on any route.
 
 ## Reference-Follow Creation
 
@@ -41,9 +41,9 @@ The Google Drive connector accepts at most 10 people-chip rows per `batch_update
 
 ## Deterministic People Resolution
 
-People chips require an email. Use authoritative sources provided or implied by the request. Accept an email only for one unique exact identity. When order is unspecified, preserve source order or sort by normalized display name and stable ID.
+Use people chips by default for cells identifying people, even without an explicit tagging request. People chips require an email. Reuse verified emails from authoritative sources provided or implied by the request, including existing chips. If only a name is known, use a targeted lookup with available connected profile/directory tools before falling back to plain text. Accept an email only for one unique exact identity. When order is unspecified, preserve source order or sort by normalized display name and stable ID.
 
-Never synthesize an address. If an email is missing or ambiguous, write the source name as plain text and report the affected cells.
+Never synthesize an address. If an email remains missing or ambiguous, write the source name as plain text and report the affected cells. Respect explicit plain-text or verbatim-output requests. Use the native `chipRuns` write shape in `./reference-batch-update-recipes.md`; literal `@Name` text and `mailto:` links are not people tags. After a local spreadsheet import, replace eligible person values with native chips in the destination and verify their emails.
 
 ## Verify Native Metadata
 

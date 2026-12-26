@@ -23,7 +23,7 @@ Declare each needed connector once. `read_only` is the default; `all` requests c
 
 ## Server actions
 
-Keep the starter's `build/sites-worker.ts`, which captures trusted request-scoped `ctx.props.CONNECTORS` before Vinext derives context. In existing Vinext Sites, add or update the starter helpers and Vite wiring only where needed; preserve working equivalent integrations and other projects' architecture. In dynamic server routes, use:
+Keep the starter's `worker/index.ts`, which captures trusted request-scoped `ctx.props.CONNECTORS` before Vinext derives context. In existing Vinext Sites, add or update the starter helpers and Vite wiring only where needed; preserve working equivalent integrations and other projects' architecture. In dynamic server routes, use:
 
 ```ts
 import { connectorsForRequest } from "@/lib/connectors";

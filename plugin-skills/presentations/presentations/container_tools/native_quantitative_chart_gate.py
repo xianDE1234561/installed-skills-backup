@@ -41,6 +41,7 @@ NS = {
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
+    "c14": "http://schemas.microsoft.com/office/drawing/2007/8/2/chart",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "rel": "http://schemas.openxmlformats.org/package/2006/relationships",
     "x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
@@ -67,6 +68,11 @@ SUPPORTED_CHART_TYPES = frozenset(
     }
 )
 SAFE_POLICY = "user_approved_unrecoverable_source_figure"
+_LABEL_EXTRAS = ("showLegendKey", "showCatName", "showSerName", "showPercent", "showBubbleSize")
+_LABEL_SETTINGS = {"{" + NS["c"] + "}" + name for name in
+                   ("delete", "showVal", "tx", "numFmt", "dLblPos", "layout", *_LABEL_EXTRAS)}
+_FILL_TAGS = {"{" + NS["a"] + "}" + name for name in
+              ("noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill")}
 _SLIDE = re.compile(r"ppt/slides/slide([1-9][0-9]*)\.xml\Z")
 _DISCLOSURE = re.compile(r"\b(?:non[ -]?editable|not editable|uneditable)\b", re.IGNORECASE)
 
@@ -620,15 +626,393 @@ def _powerpoint_series(chart: ElementTree.Element) -> dict[str, Any]:
     }
 
 
+def _scaled_percent_format(code: str, *, zero: bool) -> bool:
+    # Strip quoted literals and formatting directives before testing for an actual
+    # percent multiplier. An escaped percent sign would display 0.24 as 0%.
+    if re.search(r"\[[<>=]", code):
+        return False  # Conditional format sections need an explicit rendering check.
+    sections = re.sub(r'"[^"]*"|\\.|_.|\*.|\[[^\]]*\]', "", code).split(";")
+    section = sections[2] if zero and len(sections) >= 3 else sections[0]
+    return bool(re.search(r"[0#?]", section)) and section.count("%") == 1
+
+
+def _on(element: ElementTree.Element | None) -> bool:
+    return element is not None and element.get("val", "1") in {"1", "true"}
+
+
+def _invisible_series(series: ElementTree.Element) -> bool:
+    shape = series.find("c:spPr", NS)
+    return shape is not None and (
+        shape.find("a:noFill", NS) is not None
+        or shape.find("a:solidFill/*/a:alpha[@val='0']", NS) is not None
+    )
+
+
+def _fill(props):
+    if props is not None:
+        return next((child for child in props if child.tag in _FILL_TAGS), None)
+    return None
+
+
+def _opaque_rgb(paint):
+    if paint is None or paint.tag != f"{{{NS['a']}}}solidFill" or len(paint) != 1:
+        return None
+    color = paint[0]
+    if color.tag != f"{{{NS['a']}}}srgbClr" or len(color) or not re.fullmatch("[a-fA-F0-9]{6}", color.get("val", "")):
+        return None
+    return color.get("val").upper()
+
+
+def _check_inside_value_colors(group, series, ordinal, values, defaults, overrides):
+    base = _fill(series.find("c:spPr", NS))
+    points = {p.find("c:idx", NS).get("val"): p
+              for p in series.findall("c:dPt", NS) if p.find("c:idx", NS) is not None}
+    series_inversion = series.find("c:invertIfNegative", NS)
+    negative_format = series.find("c:extLst/c:ext/c14:invertSolidFillFmt", NS)
+    vary_colors = _on(group.find("c:varyColors", NS))
+    for index, value in enumerate(values):
+        settings = defaults | overrides.get(index, {})
+        position = settings.get("dLblPos")
+        if (position is None or position.get("val") not in {"ctr", "inEnd", "inBase"} or
+                not _on(settings.get("showVal")) or _on(settings.get("delete")) or "tx" in settings or
+                _on(settings.get("showDataLabelsRange")) or "layout" in settings):
+            continue
+        amount = _decimal(value)
+        if amount == 0:
+            continue
+        # A label backplate, text outline/effect, formatted color, or an automatically
+        # colored point makes the displayed colors uncertain. Leave those to native review.
+        backplate = settings.get("backplate")
+        if backplate is not None and backplate.tag != f"{{{NS['a']}}}noFill":
+            continue
+        fmt = settings.get("numFmt")
+        if fmt is not None and "[" in fmt.get("formatCode", ""):
+            continue
+        point = points.get(str(index))
+        paint = _fill(point.find("c:spPr", NS)) if point is not None else None
+        if amount < 0:
+            inversion = point.find("c:invertIfNegative", NS) if point is not None else None
+            if _on(inversion if inversion is not None else series_inversion):
+                continue  # Office can choose the inverted color.
+            if negative_format is not None:
+                if paint is not None or inversion is not None:
+                    continue  # Point and series overrides compete.
+                paint = _fill(negative_format.find("c14:spPr", NS))
+                if paint is None:
+                    continue
+        if paint is None and not vary_colors:
+            paint = base
+        color = _opaque_rgb(paint)
+        ink = settings.get("ink")
+        if color is not None and "textEffect" not in settings:
+            _require(color != _opaque_rgb(ink),
+                     f"Bar series {ordinal}, point {index + 1}: inside value text and its bar both use #{color}. "
+                     "Use a contrasting label color or place the value outside the bar.")
+
+
+def _check_native_label_components(plot: ElementTree.Element) -> None:
+    columns = plot.findall("c:barChart", NS)
+    lines = plot.findall("c:lineChart", NS)
+    combo = bool(lines) and any(g.find("c:barDir[@val='col']", NS) is not None for g in columns)
+    for group in columns + lines:
+        series_list = group.findall("c:ser", NS)
+        bridge = (
+            group in columns
+            and group.find("c:grouping[@val='stacked']", NS) is not None
+            and any(_invisible_series(series) for series in series_list)
+        )
+        if group not in columns and not combo:
+            continue
+        for ordinal, series in enumerate(series_list, 1):
+            values, _ = _chart_point_container(series, "val", numeric=True)
+            defaults, overrides = _point_label_settings(group, series, len(values))
+            if group in columns:
+                _check_inside_value_colors(group, series, ordinal, values, defaults, overrides)
+            if not (combo or bridge):
+                continue
+            for index in range(len(values)):
+                point = overrides.get(index, {})
+                settings = defaults | point
+                if (
+                    _on(settings.get("delete")) or "tx" in settings
+                    or _on(settings.get("showDataLabelsRange"))
+                    or any(_on(settings.get(name)) for name in _LABEL_EXTRAS)
+                ):
+                    continue  # Deleted, custom, and intentionally multi-component labels.
+                if combo and _on(settings.get("showVal")):
+                    kind = "column" if group in columns else "line"
+                    _require(
+                        all(name in settings for name in _LABEL_EXTRAS),
+                        f"Combo {kind} series {ordinal}, point {index + 1}: explicitly disable "
+                        "legend key, category, series name, percent and bubble size on value-only labels.",
+                    )
+                if bridge and "showVal" in point and not _on(point["showVal"]):
+                    # PowerPoint may re-enable point components even when disabled at series level.
+                    _require(
+                        all(name in point for name in _LABEL_EXTRAS),
+                        f"Waterfall series {ordinal}, point {index + 1}: the point override hides only the value. "
+                        "Remove it for a dynamic zero, or delete the entire label for padding or a separately labeled amount.",
+                    )
+
+
+def _point_label_settings(group: ElementTree.Element, series: ElementTree.Element, count: int):
+    defaults = [
+        el for el in (group.find("c:dLbls", NS), series.find("c:dLbls", NS)) if el is not None
+    ]
+    def label_settings(layer: ElementTree.Element) -> dict[str, ElementTree.Element]:
+        settings = {
+            child.tag.rsplit("}", 1)[-1]: child for child in layer if child.tag in _LABEL_SETTINGS
+        }
+        ink = layer.find("c:txPr/a:p/a:pPr/a:defRPr", NS)
+        ink_fill = _fill(ink)
+        if ink_fill is not None:
+            settings["ink"] = ink_fill
+        if ink is not None and any(ink.find("a:" + tag, NS) is not None
+                                   for tag in ("ln", "effectLst", "effectDag", "highlight")):
+            settings["textEffect"] = ink
+        backplate = _fill(layer.find("c:spPr", NS))
+        if backplate is not None:
+            settings["backplate"] = backplate
+        cell_labels = layer.find("c:extLst/c:ext/{http://schemas.microsoft.com/office/drawing/2012/chart}showDataLabelsRange", NS)
+        if cell_labels is not None:
+            settings["showDataLabelsRange"] = cell_labels
+        return settings
+
+    standard = {}
+    overrides: dict[int, dict[str, ElementTree.Element]] = {}
+    for labels in defaults:
+        standard.update(label_settings(labels))
+        seen = set()
+        for point in labels.findall("c:dLbl", NS):
+            index = point.find("c:idx", NS)
+            _require(
+                index is not None and index.get("val", "").isdigit(),
+                "Chart label has no valid point index",
+            )
+            ordinal = int(index.get("val"))
+            _require(
+                ordinal < count and ordinal not in seen,
+                "Chart label has a duplicate or out-of-range point index",
+            )
+            seen.add(ordinal)
+            overrides.setdefault(ordinal, {}).update(label_settings(point))
+    return standard, overrides
+
+
+def _percent_series(group: ElementTree.Element, series: ElementTree.Element) -> None:
+    raw, _ = _chart_point_container(series, "val", numeric=True)
+    values = [_decimal(value) for value in raw]
+    _require(
+        all(0 <= value <= 1 for value in values),
+        "Distribution values must be fractions from 0 to 1",
+    )
+    _require(abs(sum(values) - 1) <= Decimal("0.000001"), "Distribution shares must sum to 1")
+    cache_format = series.findtext("c:val/c:numRef/c:numCache/c:formatCode", "", NS)
+    standard, overrides = _point_label_settings(group, series, len(values))
+    for index, value in enumerate(values):
+        settings = standard | overrides.get(index, {})
+        _require(
+            not _on(settings.get("delete")) and _on(settings.get("showVal")) and "tx" not in settings,
+            "Each distribution bar needs a visible value label driven by the series",
+        )
+        fmt = settings.get("numFmt")
+        code = cache_format
+        if fmt is not None and fmt.get("sourceLinked") not in {"1", "true"}:
+            code = fmt.get("formatCode", "")
+        _require(
+            _scaled_percent_format(code, zero=value == 0),
+            "Each distribution bar label must use a scaled percent number format",
+        )
+
+
+def _rating_frequency(plot: ElementTree.Element) -> bool:
+    series = plot.findall("c:barChart/c:ser", NS)
+    if len(series) != 1 or len(plot.findall(".//c:ser", NS)) != 1:
+        return False
+    item = series[0]
+    name = " ".join(el.text or "" for el in item.findall("c:tx//c:v", NS)).strip().lower()
+    if not re.fullmatch(r"(?:(?:count|number|share|percentage) of )?(?:reviews|responses|ratings|votes)(?: \((?:count|%|share)\))?", name):
+        return False
+    categories = [el.text or "" for el in item.findall("c:cat//c:pt/c:v", NS)]
+    stars = [re.fullmatch(r"([1-9])[- ]*stars?", value.strip(), re.I) for value in categories]
+    if len(stars) < 2 or not all(stars):
+        return False
+    ranks = sorted(int(match[1]) for match in stars)
+    return ranks == list(range(1, len(stars) + 1))
+
+
+def _amount_label(text):
+    return re.fullmatch(r"[+−–(\-]?\s*[$€£¥]?\s*\d[\d., \u00a0]*[kKMBT%]?\)?", text.strip()) is not None
+
+
+def _waterfall_label_overlays(slide, frame, chart_ordinal):
+    """Identify editable, numeric labels positioned over this chart's own frame."""
+    def box(xfrm):
+        if xfrm is None:
+            return None
+        origin, size = xfrm.find("a:off", NS), xfrm.find("a:ext", NS)
+        if origin is None or size is None:
+            return None
+        return (int(origin.get("x", 0)), int(origin.get("y", 0)),
+                int(size.get("cx", 0)), int(size.get("cy", 0)))
+
+    chart_box = box(frame.find("p:xfrm", NS))
+    if not chart_box:
+        return {}
+    left, top, width, height = chart_box
+    labels = {}
+    for shape in slide.findall("p:cSld/p:spTree/p:sp", NS):
+        properties = shape.find("p:nvSpPr/p:cNvPr", NS)
+        name = properties.get("name", "") if properties is not None else ""
+        match = re.fullmatch(rf"Waterfall label {chart_ordinal}-([1-9][0-9]*)", name)
+        if not match or properties.get("hidden") in {"true", "1"}:
+            continue
+        label = "".join(node.text or "" for node in shape.findall(".//a:t", NS)).strip()
+        label_box = box(shape.find("p:spPr/a:xfrm", NS))
+        if not label_box or not _amount_label(label):
+            continue
+        x, y, w, h = label_box
+        if w > 0 and h > 0 and left <= x + w/2 <= left+width and top <= y + h/2 <= top+height:
+            labels[int(match[1]) - 1] = label
+    return labels
+
+
+def _check_waterfall_labels(plot, overlays):
+    groups = plot.findall("c:barChart", NS)
+    _require(len(groups) == 1 and groups[0].find("c:grouping[@val='stacked']", NS) is not None,
+             "A floating waterfall needs a stacked series of editable bars")
+    group = groups[0]
+    bars = {}
+    offset = None
+    for series in group.findall("c:ser", NS):
+        if _invisible_series(series):
+            offset = [_decimal(v) for v in _chart_point_container(series, "val", numeric=True)[0]]
+            continue
+        raw, _ = _chart_point_container(series, "val", numeric=True)
+        defaults, changes = _point_label_settings(group, series, len(raw))
+        for index, value in enumerate(raw):
+            if _decimal(value) == 0:
+                continue
+            settings = defaults | changes.get(index, {})
+            custom = settings.get("tx")
+            custom_text = "".join(x.text or "" for x in custom.findall(".//a:t", NS)
+                                  + custom.findall("c:strRef/c:strCache/c:pt/c:v", NS)) if custom is not None else ""
+            direct = not _on(settings.get("delete")) and (
+                _amount_label(custom_text) if custom is not None else _on(settings.get("showVal"))
+            )
+            _require(direct or index in overlays,
+                     f"Waterfall category {index+1} needs a direct amount on its bar. Use a visible data label or an editable numeric label at the bar and verify its sign in the render.")
+            fmt = settings.get("numFmt")
+            code = series.findtext("c:val/c:numRef/c:numCache/c:formatCode", "", NS)
+            if fmt is not None and fmt.get("sourceLinked") not in {"1", "true"}:
+                code = fmt.get("formatCode", "")
+            # For nonnegative plotted heights Excel uses the first format section.
+            label = overlays.get(index) if not direct else custom_text or code.split(";")[0]
+            bars.setdefault(index, []).append((_decimal(value), label or ""))
+    _require(bool(bars), "Waterfall has no visible values to label")
+    # With one floating amount per category the previous endpoint determines
+    # whether its next positive height is really a cash outflow. Internal
+    # totals anchored to zero reset the endpoint.
+    if offset is None or any(len(b) != 1 for b in bars.values()):
+        return
+    endpoint = Decimal(0)
+    for index, bottom in enumerate(offset):
+        height, label = bars.get(index, [(Decimal(0), "")])[0]
+        top = bottom + height
+        if index > 0 and bottom != 0 and height > 0 and abs(top - endpoint) <= Decimal("0.000001"):
+            _require(bool(re.search(r"[-−–]|\(.*\)", label)),
+                     f"Waterfall category {index+1} drops but its bar length is positive. Give its label a minus sign or parentheses using a point format, signed text or a decrease series.")
+            endpoint = bottom
+        else:
+            endpoint = top
+
+
+def _check_column_baseline(plot: ElementTree.Element, group: ElementTree.Element) -> None:
+    axis_ids = {node.get("val") for node in group.findall("c:axId", NS)}
+    axes = [axis for axis in plot.findall("c:valAx", NS)
+            if any(node.get("val") in axis_ids for node in axis.findall("c:axId", NS))]
+    _require(len(axes) == 1, "The columns must bind to one identifiable value axis")
+    scale = axes[0].find("c:scaling", NS)
+    _require(scale is not None, "Missing scaling for the column value axis")
+    _require(scale.find("c:logBase", NS) is None, "A logarithmic column value axis excludes zero")
+    values = []
+    for series in group.findall("c:ser", NS):
+        raw, _ = _chart_point_container(series, "val", numeric=True)
+        values.extend(_decimal(value) for value in raw)
+    # A line can use a separate scale. Only column lengths are encoded from zero.
+    for bound, needs_explicit in (("min", min(values) > 0), ("max", max(values) < 0)):
+        node = scale.find("c:" + bound, NS)
+        _require(node is not None or not needs_explicit,
+                 f"Set the column value-axis {bound} explicitly to include zero")
+        if node is not None:
+            value = _decimal(node.get("val"))
+            _require(value <= 0 if bound == "min" else value >= 0,
+                     "The column value axis excludes zero")
+
+
+def _chart_contract(plot: ElementTree.Element, contract: str) -> None:
+    bars = plot.findall("c:barChart", NS)
+    if contract in {"column-line", "column-line-custom-scale"}:
+        columns = [bar for bar in bars if bar.find("c:barDir[@val='col']", NS) is not None
+                   and bar.find("c:ser", NS) is not None]
+        _require(
+            columns and plot.find("c:lineChart/c:ser", NS) is not None,
+            "Expected a native column series and a native line series together in the same plot area",
+        )
+        if contract == "column-line":
+            for group in columns:
+                _check_column_baseline(plot, group)
+        return
+    _require(len(bars) == 1, "Expected a native bar or column distribution with a data series")
+    group = bars[0]
+    direction = group.find("c:barDir", NS)
+    _require(
+        direction is not None and direction.get("val") in {"bar", "col"} and group.find("c:ser", NS) is not None,
+        "Expected a native bar or column distribution with a data series",
+    )
+    if contract == "count-distribution":
+        for series in group.findall("c:ser", NS):
+            raw, _ = _chart_point_container(series, "val", numeric=True)
+            values = [_decimal(value) for value in raw]
+            _require(all(v >= 0 and v == v.to_integral_value() for v in values),
+                     "Count distributions require whole, nonnegative observation counts")
+        formats = [node.get("formatCode", "") for node in group.findall(".//c:numFmt", NS)]
+        formats.extend(node.text or "" for node in group.findall(".//c:val//c:formatCode", NS))
+        formats.extend(node.get("formatCode", "") for node in plot.findall("c:valAx/c:numFmt", NS))
+        _require(all("%" not in code for code in formats), "Count distributions must display count units")
+        return
+    for series in group.findall("c:ser", NS):
+        _percent_series(group, series)
+    axis_ids = {axis.get("val") for axis in group.findall("c:axId", NS)}
+    value_axes = [
+        axis for axis in plot.findall("c:valAx", NS)
+        if (axis_id := axis.find("c:axId", NS)) is not None and axis_id.get("val") in axis_ids
+    ]
+    _require(bool(value_axes), "Distribution needs a value axis bound to its bar series")
+    for axis in value_axes:
+        if _on(axis.find("c:delete", NS)) or axis.find("c:tickLblPos[@val='none']", NS) is not None:
+            continue
+        fmt = axis.find("c:numFmt", NS)
+        _require(
+            fmt is not None and all(_scaled_percent_format(fmt.get("formatCode", ""), zero=z) for z in (False, True)),
+            "Visible distribution value-axis ticks must use a scaled percent number format",
+        )
+
+
 def _native_chart(
     package: zipfile.ZipFile,
     *,
     slide_path: str,
     chart_reference: ElementTree.Element,
+    slide: ElementTree.Element,
+    chart_frame: ElementTree.Element,
+    chart_ordinal: int,
     slide_relationships: Mapping[str, Mapping[str, str]],
     content_types: Mapping[str, str],
     target_application: str,
     durable_required: bool,
+    contract: str | None = None,
+    infer_rating_units: bool = False,
 ) -> dict[str, Any]:
     relationship_id = chart_reference.get("{" + NS["r"] + "}id")
     relation = slide_relationships.get(str(relationship_id or ""))
@@ -656,6 +1040,14 @@ def _native_chart(
         if element.tag.rsplit("}", 1)[-1] in SUPPORTED_CHART_TYPES
     ]
     _require(bool(types), "Expected quantitative chart does not contain a supported native chart")
+    _check_native_label_components(plot)
+    inferred = infer_rating_units and contract is None and _rating_frequency(plot)
+    if inferred:
+        contract = "percent-distribution"
+    if contract == "waterfall-labels":
+        _check_waterfall_labels(plot, _waterfall_label_overlays(slide, chart_frame, chart_ordinal))
+    elif contract is not None:
+        _chart_contract(plot, contract)
     native_data = _powerpoint_series(chart)
     formulas = [
         item.text
@@ -663,7 +1055,7 @@ def _native_chart(
         if isinstance(item.text, str) and item.text.strip()
     ]
     external = chart.findall("./c:externalData", NS)
-    if target_application == "powerpoint" and not durable_required and not external:
+    if target_application == "powerpoint" and not durable_required and contract in (None, "waterfall-labels") and not external:
         _require(
             not formulas
             and not chart.findall(".//c:numRef", NS)
@@ -672,6 +1064,7 @@ def _native_chart(
         )
         return {
             "native_chart_types": sorted(set(types)),
+            **({"verified_chart_contract": contract} if contract else {}),
             "embedded_workbook_count": 0,
             "embedded_workbook_sheet_count": 0,
             "series_formula_count": len(formulas),
@@ -712,6 +1105,10 @@ def _native_chart(
         "workbook_numeric_cell_count": workbook_cells.numeric_cell_count,
         "cache_reference_ranges_verified": True,
     }
+    if contract is not None:
+        result["verified_chart_contract"] = contract
+        if inferred:
+            result["inferred_from_rating_series"] = True
     if target_application == "powerpoint":
         result["editability_evidence"] = "embedded_workbook"
         result["literal_numeric_point_count"] = (
@@ -753,13 +1150,14 @@ def _slide_result(
     exception: SourceFigureException | None,
     target_application: str,
     durable_required: bool,
+    contracts: Mapping[int, str],
+    infer_rating_units: bool,
 ) -> dict[str, Any]:
     slide = _safe_xml(package, path)
     pictures = slide.findall(".//p:pic", NS)
     frames = slide.findall(".//p:graphicFrame", NS)
-    references = []
-    for frame in frames:
-        references.extend(frame.findall(".//a:graphic/a:graphicData/c:chart", NS))
+    references = [(frame, chart) for frame in frames
+                  for chart in frame.findall(".//a:graphic/a:graphicData/c:chart", NS)]
     result: dict[str, Any] = {
         "slide_number": slide_number,
         "required_native_chart_count": required_charts,
@@ -768,8 +1166,12 @@ def _slide_result(
         "approved_source_figure_exception": False,
         "failure_codes": [],
     }
+    if contracts and max(contracts) > len(references):
+        result["failure_codes"].append("required_chart_contract_owner_missing")
+        result["status"] = "failed"
+        return result
     if len(references) < required_charts:
-        if exception is not None and pictures and _source_figure_disclosed(slide):
+        if not contracts and exception is not None and pictures and _source_figure_disclosed(slide):
             result["status"] = "approved_source_figure_exception"
             result["approved_source_figure_exception"] = True
             return result
@@ -788,12 +1190,15 @@ def _slide_result(
                 package,
                 slide_path=path,
                 chart_reference=reference,
+                slide=slide, chart_frame=frame, chart_ordinal=ordinal,
                 slide_relationships=relationships,
                 content_types=content_types,
                 target_application=target_application,
                 durable_required=durable_required,
+                contract=contracts.get(ordinal),
+                infer_rating_units=infer_rating_units,
             )
-            for reference in references
+            for ordinal, (frame, reference) in enumerate(references, 1)
         ]
     except ChartGateError as exc:
         result["status"] = "failed"
@@ -864,6 +1269,8 @@ def audit_native_quantitative_charts(
     approved_source_figures: Mapping[int, SourceFigureException | Mapping[str, Any]] | None = None,
     target_application: str = "portable",
     required_embedded_workbook_slides: Iterable[int] = (),
+    chart_contracts: Mapping[tuple[int, int], str] | None = None,
+    infer_rating_units: bool = False,
 ) -> dict[str, Any]:
     """Validate only explicitly expected quantitative charts; never inspect source attachments."""
 
@@ -911,6 +1318,13 @@ def audit_native_quantitative_charts(
         "Durable embedded-workbook owners must be unique declared chart-owner slides",
     )
     durable_owners = set(durable)
+    per_slide: dict[int, dict[int, str]] = {}
+    for owner, contract in (chart_contracts or {}).items():
+        _require(isinstance(owner, tuple) and len(owner) == 2 and all(type(n) is int for n in owner)
+                 and owner[0] in expected and 1 <= owner[1] <= MAX_CHARTS_PER_SLIDE
+                 and contract in ("percent-distribution", "count-distribution", "column-line", "column-line-custom-scale", "waterfall-labels"),
+                 "Chart contract needs a declared slide, positive chart ordinal and a supported contract")
+        per_slide.setdefault(owner[0], {})[owner[1]] = contract
     exceptions: dict[int, SourceFigureException] = {}
     for slide, policy in (approved_source_figures or {}).items():
         _require(
@@ -948,6 +1362,8 @@ def audit_native_quantitative_charts(
                 exception=exceptions.get(slide),
                 target_application=target_application,
                 durable_required=target_application == "portable" or slide in durable_owners,
+                contracts=per_slide.get(slide, {}),
+                infer_rating_units=infer_rating_units,
             )
             for slide in sorted(expected)
         ]
@@ -960,6 +1376,10 @@ def audit_native_quantitative_charts(
         "validated_slide_count": len(results),
         "failed_slide_count": len(failures),
         "failed_slides": failures,
+        **({"chart_contracts": [
+            f"{slide}:{ordinal}:{kind}" for slide in sorted(per_slide)
+            for ordinal, kind in sorted(per_slide[slide].items())
+        ]} if per_slide else {}),
         "passed": not failures,
         "results": results,
         "source_attachments_accessed": False,
@@ -1035,12 +1455,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Explicit source-approved chart slide requiring a durable embedded workbook",
     )
     parser.add_argument("--receipt", type=Path)
+    parser.add_argument("--infer-rating-units", action="store_true", help="Check star-rating frequencies for percent units unless explicitly declared as counts")
+    parser.add_argument("--chart-contract", action="append", default=[], metavar="SLIDE:CHART:KIND",
+                        help="Check a one-based chart frame for percent-distribution, count-distribution, column-line, column-line-custom-scale or waterfall-labels and its embedded workbook")
     args = parser.parse_args(argv)
     if args.discover_chart_slides:
         _require(
             args.expected_chart_slides is None
             and not args.approved_source_figure
             and not args.require_embedded_workbook_slide
+            and not args.chart_contract
             and args.receipt is None,
             "Chart discovery cannot include source-owner, exception, durability, or receipt options",
         )
@@ -1065,12 +1489,21 @@ def main(argv: list[str] | None = None) -> int:
     exceptions = {
         number: SourceFigureException(user_approved=True) for number in args.approved_source_figure
     }
+    contracts = {}
+    for text in args.chart_contract:
+        match = re.fullmatch(r"([1-9][0-9]*):([1-9][0-9]*):(percent-distribution|count-distribution|column-line|column-line-custom-scale|waterfall-labels)", text)
+        _require(match is not None, "Invalid chart contract; use SLIDE:CHART:percent-distribution, count-distribution, column-line, column-line-custom-scale or waterfall-labels")
+        owner = (int(match[1]), int(match[2]))
+        _require(owner not in contracts, "Declare at most one contract per chart frame")
+        contracts[owner] = match[3]
     payload = audit_native_quantitative_charts(
         args.presentation,
         expected,
         approved_source_figures=exceptions,
         target_application=args.target_application,
         required_embedded_workbook_slides=(args.require_embedded_workbook_slide),
+        chart_contracts=contracts,
+        infer_rating_units=args.infer_rating_units,
     )
     if args.receipt is not None:
         write_private_receipt(args.receipt, payload)

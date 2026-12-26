@@ -1,7 +1,7 @@
 # Task: Forms / content controls (SDTs)
 
 ## When to use
-Use this when the user wants a **fillable DOCX template** (fields, dropdowns, checkboxes) or when you need to **populate** an existing template that contains Word content controls.
+Use this guide to create a **fillable DOCX**. To populate a supplied template, follow the [template-following guidance](../SKILL.md#template-following), preserving its design and existing Word content controls.
 
 `python-docx` does not support SDTs. Use the helper script:
 - `scripts/content_controls.py`
@@ -19,7 +19,7 @@ python scripts/content_controls.py /mnt/data/template.docx wrap_placeholders \
   --output /mnt/data/template_sdt.docx
 ```
 
-3. **Populate SDTs by tag**
+3. **Populate plain-text controls you created, when the brief supplies the values**
 ```bash
 python scripts/content_controls.py /mnt/data/template_sdt.docx fill \
   --set NAME="Ada Lovelace" \

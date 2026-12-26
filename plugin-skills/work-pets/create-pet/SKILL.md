@@ -5,11 +5,11 @@ description: "Create, repair, validate, preview, upload, or activate an animated
 
 # Create Pet
 
-Create a consistent, readable animated ChatGPT pet, show its motion, save the artifacts to Library, and create it only after the final sprite sheet passes validation. New and replacement artwork uses the supported v2 sheet: eleven rows with nine animation states and sixteen clockwise look directions. Existing v1 sheets remain valid for inspection and preview.
+Create a consistent, readable animated ChatGPT pet, show its motion, save the artifacts to Library, and create it only after the final sprite sheet passes validation. New and replacement artwork uses the supported v2 sheet: eleven rows with nine animation states, sixteen clockwise look directions, and the desktop-compatible neutral frame in row 0, column 6. Existing v2 sheets without the optional neutral frame and existing v1 sheets remain valid for inspection and preview.
 
 Keep every preview revision in this creation workflow until `create_pet` returns a stable pet ID. Do not load `update-pet` or call `update_pet` for a not-yet-created pet.
 
-Read and follow [the shared sprite-sheet and preview contract](../../references/sprite-sheet-contract.md) before generating, validating, repairing, or previewing artwork. It defines the exact v1/v2 layouts, Library requirements, state semantics, look-direction rules, acceptance gates, and required previews.
+Read and follow [the shared sprite-sheet and preview contract](references/sprite-sheet-contract.md) before generating, validating, repairing, or previewing artwork. It defines the exact v1/v2 layouts, Library requirements, state semantics, look-direction rules, acceptance gates, and required previews.
 
 ## Preserve the request and prepare Library
 
@@ -44,7 +44,9 @@ End with a short generation handoff containing `brand_name`, a one-sentence `bra
 
 ## Generate the visual jobs
 
-Use `$imagegen` for every new or edited visual: the base pet, animation strips, cardinal anchors, coherent look rows, and visual repairs. Do not substitute a hand-drawn SVG, HTML/CSS, canvas, procedural raster, or fabricated placeholder. Deterministic processing may create layout guides, remove a chroma background, extract and fit generated pixels, mirror an approved directional row, assemble, encode, validate, and render previews; it must not invent or redraw the pet.
+Use `$imagegen` for every new or edited visual: the base pet, animation strips, cardinal anchors, coherent look rows, and visual repairs. Do not substitute a hand-drawn SVG, HTML/CSS, canvas, procedural raster, or fabricated placeholder. Deterministic processing may create layout guides, extract and fit generated pixels using their native alpha, mirror an approved directional row, assemble, encode, validate, and render previews; it must not invent or redraw the pet.
+
+Use the native `image_gen` tool with `transparent_background: true` explicitly set for every base, row, cardinal, and repair request; prompt wording alone does not set this tool argument. Preserve the exact returned file and tool metadata before conversion or extraction. The original must contain an encoded alpha channel, fully transparent background pixels, visible foreground, and canvas corners with alpha no higher than 16/255, allowing faint noise. Final atlas corners must have alpha 0. Do not remove a painted background, recolor edges, or add alpha locally. If a successful response is opaque, fails native-alpha validation, or has a visually observed painted background, preserve it and stop for user approval before another paid image request. Transparent margins can surround a painted panel, so passing the numerical alpha check does not replace visual background review. A returned image does not qualify for the no-image transport retry. If the native tool or its transparency argument is unavailable, stop and report the boundary.
 
 Expect up to thirteen visual jobs for a new v2 pet:
 
@@ -61,7 +63,7 @@ When independent jobs are ready and subagents are available, use one lightweight
 
 The `scripts/` directory and [animation-row reference](references/animation-rows.md) are part of this skill. **Run the bundled scripts; never replace them with an invented compositor, a shape-only validator, or a success report written by the model.** Resolve `SKILL_DIR` to the directory containing this skill and `RUN_DIR` to the current creation run. Use a Python environment with Pillow; if the scripts or Pillow are unavailable, stop before creating or changing a pet.
 
-Prepare the manifest, visual prompts, invisible layout guides, and an automatically selected contrasting chroma key:
+Prepare the manifest, native-transparency prompts, and invisible layout guides:
 
 ```bash
 python3 "$SKILL_DIR/scripts/prepare_pet_run.py" \
@@ -72,7 +74,36 @@ python3 "$SKILL_DIR/scripts/prepare_pet_run.py" \
   --output-dir "$RUN_DIR"
 ```
 
-Read `pet_request.json` and `imagegen-jobs.json`. Use each job's generated prompt and attach every listed reference image, including its layout guide. Only generate a job after every `depends_on` job has passed its required checks. Copy each selected generated image to the exact manifest output before marking the job complete. A text-only concept defaults to a magenta chroma key; never use a green background for a green character.
+Read `pet_request.json` and `imagegen-jobs.json`. Use each job's generated prompt and attach every listed reference image, including its layout guide, with `transparent_background: true`. Only generate a job after every `depends_on` job has passed its required checks. Validate the preserved original below, then copy its exact bytes to the manifest output before marking the job complete.
+
+Preserve each returned original in a new attempt directory, then validate its encoded alpha before copying it into `decoded/` or extracting frames. Keep rejected originals too. Set `RUN_DIR` to this run, `SOURCE` to the exact native output path, and `JOB_ID` to the selected job:
+
+```bash
+RUN_DIR=/absolute/path/to/run
+JOB_ID=<job-id>
+SOURCE=/absolute/path/to/native-output.png
+mkdir -p "$RUN_DIR/originals/$JOB_ID"
+ORIGINAL_DIR=$(mktemp -d "$RUN_DIR/originals/$JOB_ID/attempt-XXXXXX")
+ORIGINAL="$ORIGINAL_DIR/$(basename "$SOURCE")"
+cp "$SOURCE" "$ORIGINAL"
+python3 - "$SKILL_DIR" "$ORIGINAL" <<'PY_ALPHA'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts"))
+from extract_strip_frames import load_native_alpha_image
+
+load_native_alpha_image(Path(sys.argv[2]))
+PY_ALPHA
+```
+
+Continue only if this command succeeds. Record the preserved original's path as the accepted job's `source_path`. Apply the same alpha check to separately generated cardinal repairs. Keep accepted and rejected originals after packaging.
+
+After the base passes alpha and visual QA, copy its accepted bytes from `decoded/base.png` to `references/canonical-base.png` before marking the base complete. Every later job uses that identity reference:
+
+```bash
+cp "$RUN_DIR/decoded/base.png" "$RUN_DIR/references/canonical-base.png"
+```
 
 Immediately after each standard row is generated, extract its complete connected pose groups with shared scale and registration, then inspect that row before continuing:
 
@@ -93,11 +124,11 @@ Extract cardinal poses with `extract_cardinal_anchors.py`, inspect and approve a
 
 Run these final gates in order:
 
-1. Run `despill_chroma_edges.py` exactly once with the selected chroma key and save its report.
-2. Run `validate_atlas.py --require-v2 --chroma-key <selected key>` against the exact PNG or WebP that will be uploaded; its JSON report must contain `ok: true`.
+1. Confirm every accepted generated source passed the original-alpha check; do not run background removal or despill.
+2. Run `validate_atlas.py --require-v2` against the exact PNG or WebP that will be uploaded; its JSON report must contain `ok: true`.
 3. Render the final contact sheet with `make_contact_sheet.py`, the labeled look sheet with `make_direction_qa_sheet.py`, and direction continuity with `measure_direction_continuity.py`.
 4. Inspect the rendered contact sheet and look sheet at normal pet size. Record all sixteen semantic verdicts in `qa/direction-semantics.json`, including `expected`, `observed`, `verdict`, and concrete landmark evidence. Wrong or ambiguous cardinals, whole-character turntables, disappeared faces, and reversed directions are failures.
-5. Run `validate_pet_quality.py` with the exact atlas, atlas-validation report, despill report, standard-row review, direction-semantics report, and continuity report. It must report `ok: true`; it rejects stationary jumping, look-registration drift, extreme scale changes, direction holes, missing semantic evidence, and failed cardinal verdicts.
+5. Run `validate_pet_quality.py` with the exact atlas, atlas-validation report, standard-row review, direction-semantics report, and continuity report. It must report `ok: true`; it rejects stationary jumping, look-registration drift, extreme scale changes, direction holes, missing semantic evidence, and failed cardinal verdicts.
 6. If isolated reviewers are available, also run `make_direction_blind_qa_sheet.py`, `combine_direction_blind_verdicts.py`, and `validate_direction_blind_verdicts.py`; cardinal disagreement blocks upload.
 
 The final command is:
@@ -105,7 +136,6 @@ The final command is:
 ```bash
 python3 "$SKILL_DIR/scripts/validate_pet_quality.py" "$RUN_DIR/final/spritesheet-extended.png" \
   --atlas-validation "$RUN_DIR/final/validation-extended.json" \
-  --chroma-report "$RUN_DIR/qa/chroma-despill-extended.json" \
   --frame-review "$RUN_DIR/qa/review.json" \
   --direction-semantics "$RUN_DIR/qa/direction-semantics.json" \
   --continuity "$RUN_DIR/qa/look-continuity.json" \
@@ -120,7 +150,7 @@ Generate and inspect `idle` and `running-right` early as identity and gait check
 
 Generate `running-right` before deciding how to produce `running-left`. Mirror the approved rightward frames only when markings, lighting, handed props, and identity remain correct. Mirror each frame in place so temporal order is preserved; never mirror the whole strip in a way that reverses the animation. If mirroring changes meaning or identity, generate `running-left` normally.
 
-After each strip, verify the required frame count, separated complete poses, consistent identity and scale, stable baseline, correct state semantics, removable background, and absence of forbidden effects. Repair a failing source row immediately rather than deferring a known issue to final assembly. When extraction alone causes size or baseline popping and the generated strip itself is stable, correct the extraction with shared scale and stable slots before regenerating imagery.
+After each strip, verify the required frame count, separated complete poses, consistent identity and scale, stable baseline, correct state semantics, native transparency, and absence of forbidden effects. Repair a failing source row immediately rather than deferring a known issue to final assembly. When extraction alone causes size or baseline popping and the generated strip itself is stable, correct the extraction with shared scale and stable slots before regenerating imagery.
 
 Assemble and visually review rows `0-8` before generating look directions. Block progress for missing or clipped frames, identity or style drift, prop handedness changes, wrong facing direction, non-alternating gait, literal foot-running in the active-work row, inert idle motion, or visible playback pops.
 
@@ -147,19 +177,19 @@ row 10: 180, 202.5, 225, 247.5, 270, 292.5, 315, 337.5
 
 ## Assemble, review, and converge
 
-Assemble the generated pixels deterministically into the v2 sheet, apply one final chroma-cleanup pass when needed, and validate the exact encoded PNG or WebP bytes. Follow the shared contract for structural validation, state-by-state motion review, labeled direction QA, blind cardinal checks, continuity review, contact sheets, GIFs, MP4, and the idle-to-jump-to-idle transition. Save those artifacts and the final validation report to Library.
+Assemble the generated RGBA pixels deterministically into the v2 sheet without background removal or edge recoloring, and validate the exact encoded PNG or WebP bytes. Follow the shared contract for structural validation, state-by-state motion review, labeled direction QA, blind cardinal checks, continuity review, contact sheets, GIFs, MP4, and the idle-to-jump-to-idle transition. Save those artifacts and the final validation report to Library.
 
 Call `validate_pet_spritesheet` with `file` set to the final encoded sprite-sheet artifact. Repair every structured row or frame error, rebuild the complete sheet, and rerun the deterministic Pets MCP preflight until it returns `valid: true` for the exact final bytes. Repeat validation after any visual repair or user-feedback revision.
 
 Show the resulting motion before upload. Incorporate user feedback into the affected source row or rows, rebuild the sheet and every affected preview, and validate the final encoded bytes again. A static image alone is not evidence of motion quality.
 
-After a failure, identify whether it is visual semantics, identity, source geometry, connectivity, extraction, chroma, registration, or continuity. Preserve everything that passed and repair the smallest failing row. Use a deterministic correction for deterministic failures; regenerate only when the source visual is genuinely wrong. If the same root failure recurs twice, change strategy by simplifying the pose or prop, strengthening the anchors or row instructions, or changing extraction instead of varying the same prompt repeatedly. Never waive a structural error, wrong or ambiguous cardinal, wrong-quadrant pose, visible reversal, clipping, broken attachment, or identity change.
+After a failure, identify whether it is visual semantics, identity, source geometry, connectivity, extraction, native alpha, registration, or continuity. Preserve everything that passed and repair the smallest failing row. Use a deterministic correction for deterministic failures; regenerate only when the source visual is genuinely wrong. If the same root failure recurs twice, change strategy by simplifying the pose or prop, strengthening the anchors or row instructions, or changing extraction instead of varying the same prompt repeatedly. Never waive a structural error, wrong or ambiguous cardinal, wrong-quadrant pose, visible reversal, clipping, broken attachment, or identity change.
 
 Aim for a bounded run: roughly two minutes for preparation, three for the base, ten for standard rows, eight for look directions, and five for final QA and previews, with a small buffer. Use the budget to prioritize validated progress, not to skip required gates. If generation is unavailable or fails, stop before upload or mutation and report the blocker.
 
 ## Create and verify the pet
 
-Only after the user has seen the motion and the exact final bytes pass validation, read and follow [the shared upload-session contract](../../references/upload-session.md).
+Only after the user has seen the motion and the exact final bytes pass validation, read and follow [the shared upload-session contract](references/upload-session.md).
 
 1. Call `prepare_pet_upload` for the exact validated bytes and verify the returned nested `upload` metadata. Follow its one supported transfer path and use the short-lived session exactly once.
 2. Call `create_pet` with `upload_session_id` set to `upload.upload_session_id`, the chosen name, and the intended concise description.

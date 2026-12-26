@@ -27,13 +27,18 @@ ROW_NAMES = [
     "look 180-337.5",
 ]
 USED_COUNTS = [6, 8, 8, 4, 5, 8, 6, 6, 6, 8, 8]
+EXTENDED_NEUTRAL_LOOK_FRAME = (0, 6)
 
 
-def is_used_cell(_rows: int, row: int, column: int) -> bool:
-    return column < USED_COUNTS[row]
+def is_used_cell(rows: int, row: int, column: int) -> bool:
+    return column < USED_COUNTS[row] or (
+        rows == 11 and (row, column) == EXTENDED_NEUTRAL_LOOK_FRAME
+    )
 
 
-def frame_count_label(_rows: int, row: int) -> str:
+def frame_count_label(rows: int, row: int) -> str:
+    if rows == 11 and row == EXTENDED_NEUTRAL_LOOK_FRAME[0]:
+        return "6 + neutral"
     return f"{USED_COUNTS[row]} frames"
 
 

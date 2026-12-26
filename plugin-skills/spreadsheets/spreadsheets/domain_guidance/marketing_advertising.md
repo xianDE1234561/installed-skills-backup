@@ -20,7 +20,7 @@ Distinguish extract freshness from analysis time, and trace requested campaign, 
 
 ### Marketing Analysis
 
-- Follow [Formula Construction](../SKILL.md#formula-construction) and [Choosing Formulas and Excel Tools](../SKILL.md#choosing-formulas-and-excel-tools) for campaign/channel aggregation. Preserve the metric grain, denominator and comparison basis.
+- Follow [Formula Construction](../formula_guidelines.md#formula-construction) and [Choosing Formulas and Excel Tools](../formula_guidelines.md#choosing-formulas-and-excel-tools) for campaign/channel aggregation. Preserve the metric grain, denominator and comparison basis.
 - Keep time-series dates typed and consistently formatted. Add an ISO export/helper column only when a downstream interface requires it and the requested scope permits it; do not convert the working date axis to text or add unused helpers.
 
 ### Raw data vs. outputs

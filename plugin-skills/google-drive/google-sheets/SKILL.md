@@ -5,7 +5,28 @@ description: Analyze and edit connected Google Sheets with range precision. Use 
 
 # Google Sheets
 
-Use this skill to keep spreadsheet work grounded in the exact spreadsheet, sheet, range, headers, and formulas that matter.
+A Google Sheets link can open an XLSX. Reuse known metadata or a successful Sheets read. For an untyped link, check Drive MIME type once before loading native editing guides. Honor the requested destination.
+
+- For editing a `.xlsx` file stored in Google Drive, read the `$Spreadsheets` plugin/skill.
+- For a requested ChatGPT Space Sheet or Pages Sheet, read the built-in spreadsheets plugin or skill (e.g. `$Spreadsheets`) and the Pages skill (e.g. `$pages:write-page`) when available before creating, inspecting or editing it. For a supported Drive XLSX import, reuse the Files reference from an authorized download. If needed, call Google Drive `fetch(url=google_drive_url, download_raw_file=True, include_base64=False)` once. Stop if the download is denied or fails. Pass `file_uri.file_id` or the returned Files URI string as `source_file_id`. Never pass a Google Drive ID or download URL.
+- If the user asks you to edit the original Google Sheet or linked XLSX and you can’t, explain why. Ask before saving or delivering elsewhere unless the user already chose that fallback. Resolve uncertain writes first.
+
+The editing and delivery rules below apply only to native Google Sheets.
+
+## People Tags By Default
+
+When creating or editing cells that identify people, use native people chips by default; do not wait for the user to ask for `@` mentions.
+
+- Resolve a unique verified email from supplied sources, existing chips, or a targeted lookup with available connected profile/directory tools. Never guess an email. If it cannot be resolved, keep the source name as plain text and report the affected cells.
+- Write real chips with `chipRuns[].chip.personProperties.email`, not literal `@Name` text or `mailto:` links. Read `references/reference-native-cell-structure.md` for identity resolution, batching, and verification, and `references/reference-batch-update-recipes.md` for write shapes.
+- Apply this on every authoring route, including native creation, copied templates, and post-import repair of `.xlsx` output. Verify the intended emails in native `chipRuns` readback before handoff; visible names alone do not prove tagging succeeded.
+- Respect explicit plain-text or verbatim-output requests. Keep changes within the requested cells; preserve formulas and validation. Tagging does not authorize changing file sharing or sending a separate notification.
+
+## Correcting a figure
+
+Trace formulas, subtotals and pasted values back to their inputs. Within the requested scope, correct each confirmed input and update pasted copies as values for the same measure and period. Preserve working formulas. Ask for any missing breakdown and get permission before editing another file.
+
+After recalculation, reread source and report ranges. Check for missing measures, obsolete targets and incorrect percentages. Flag remaining discrepancies.
 
 ## Purpose Of This File
 
@@ -26,13 +47,11 @@ If the user has not provided explicit style direction, read `references/style-pr
 2. Other new Google Sheets creation: Inspect the available skills and plugins for the registered `Spreadsheets` capability. It may be exposed as the `$Spreadsheets` skill, the `@Spreadsheets` plugin, or the plugin URI `plugin://spreadsheets@openai-primary-runtime`. If found, load and follow its instructions.
    - If a system spreadsheet plugin or skill is installed, YOU MUST use it to create a local `.xlsx`. Then import the `.xlsx` into Drive as a native Google Sheets spreadsheet. For table-like option/list/dropdown columns, seed a valid row and add native table `DROPDOWN` columns post-import.
    - If neither skill is installed, create the spreadsheet directly with Google Sheets MCP.
-3. Existing Google Sheets edits: use Google Sheets MCP directly.
-
-Deliver the verified native Google Sheet. Never include the local `.xlsx` unless explicitly asked for by the user.
+3. Use Google Sheets MCP to read or edit an existing Sheet.
 
 ## File Safety
 
-Treat a provided Google Sheet as read-only unless the user explicitly asks to edit that file. When a task uses the Sheet as a reference, template, similar structure, or data source, copy it or create a separate Sheet, then verify the output spreadsheet ID differs before writing.
+Treat a provided Google Sheet as read-only unless the user explicitly asks to edit it. Before writing a new Sheet based on that source, verify that the destination spreadsheet ID differs from the source ID.
 
 ## Canonical Workflow Bias
 
@@ -49,11 +68,11 @@ For sheet creation and editing tasks, prefer this sequence when viable:
 5. Verify the sheet is clean, complete, native, and scannable per `references/reference-visual-quality.md`.
 6. Stop once the verified workflow has succeeded.
 
-If a simple verified workflow is viable, use it. Do not drift into speculative alternate paths.
-
 ## Required Read Order (No Skips)
 
 For every route that creates, imports, or edits a Google Sheet, read `references/reference-visual-quality.md` before final verification.
+
+For any route that writes people references, also read `references/reference-native-cell-structure.md` and `references/reference-batch-update-recipes.md` before native chip writes, including after importing a local spreadsheet.
 
 If Default Routing uses native Google Sheets reference-follow creation:
 1. Read `references/reference-edit-workflow.md`
@@ -74,9 +93,7 @@ If Default Routing uses connector edit workflow:
 4. If the task spans multiple categories, read all matching files.
 5. If uncertain, read every file in `references/`.
 
-## Final Answer Requirement
-
-Unless Default Routing selected native Google Sheets reference-follow creation, if the registered `Spreadsheets` capability like the `[@spreadsheets](plugin://spreadsheets@openai-primary-runtime)` plugin is available, you MUST use one of them to create a local `.xlsx` and import it to Google Drive with `upload_mode: "native_google_sheets"`.
+## Final Answer for Native Google Sheets
 
 ### Final Response Citations
 
@@ -97,12 +114,16 @@ Some illustrative examples, real responses use verified targets outside code fen
 The review of :codex-file-citation{path="https://docs.google.com/spreadsheets/d/<verified-file-id>" purpose="source"} is due Friday.
 ```
 
+Do not cite intermediate outputs, including `.xlsx` files, unless the user requests them.
+
 ### Spreadsheets location
 
 Use/create `ChatGPT` at My Drive root. Place new spreadsheets created from scratch or from a template there.
 Edit existing spreadsheets in place.
 
 Respect user-specified locations.
+
+The in-place rule above is for native Google Sheets. When the user asks to edit a Drive XLSX in place, overwrite it only if the save atomically matches the downloaded revision. Otherwise, offer to save a separate copy.
 
 ## Connector Load Checklist
 
@@ -122,6 +143,7 @@ Respect user-specified locations.
 | Direct live range reads, cell reads, row searches, tab/range recovery, and oversized search avoidance | `references/reference-live-read-search-safety.md` |
 | Adding or inserting rows or columns beside populated data while preserving validation, chips, formulas, and formatting | `references/reference-native-cell-structure.md` |
 | Reference/template following from a provided Google Sheet | `references/reference-native-cell-structure.md` |
+| Authoring people references or adding people tags, including post-import repair | `references/reference-native-cell-structure.md`, `references/reference-batch-update-recipes.md` |
 | Raw Sheets write shapes and example `batch_update` bodies | `references/reference-batch-update-recipes.md` |
 | Importing a local spreadsheet and upgrading intended tables to native Sheets tables | `references/reference-import-spreadsheet-to-native-sheets.md` |
 | Formula design, repair, rollout, or syntax refresh | `references/reference-formula-patterns.md` |

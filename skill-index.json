@@ -1,202 +1,874 @@
-[
-  {
-    "name": "\"imagegen\"",
-    "path": "codex-skills/.system/imagegen",
-    "category": "codex-skills"
+{
+  "date": "2026-12-26",
+  "skills": [
+    {
+      "name": "create-statusline",
+      "path": "codex-skills/.system/create-statusline",
+      "folder": "create-statusline",
+      "category": "系统内置"
+    },
+    {
+      "name": "imagegen",
+      "path": "codex-skills/.system/imagegen",
+      "folder": "imagegen",
+      "category": "系统内置"
+    },
+    {
+      "name": "match-settings-to-the-task",
+      "path": "codex-skills/.system/match-settings-to-the-task",
+      "folder": "match-settings-to-the-task",
+      "category": "系统内置"
+    },
+    {
+      "name": "openai-docs",
+      "path": "codex-skills/.system/openai-docs",
+      "folder": "openai-docs",
+      "category": "系统内置"
+    },
+    {
+      "name": "review-agent",
+      "path": "codex-skills/.system/review-agent",
+      "folder": "review-agent",
+      "category": "系统内置"
+    },
+    {
+      "name": "skill-creator",
+      "path": "codex-skills/.system/skill-creator",
+      "folder": "skill-creator",
+      "category": "系统内置"
+    },
+    {
+      "name": "skill-installer",
+      "path": "codex-skills/.system/skill-installer",
+      "folder": "skill-installer",
+      "category": "系统内置"
+    },
+    {
+      "name": "lead",
+      "path": "codex-skills/alma-lead",
+      "folder": "alma-lead",
+      "category": "开发与协作"
+    },
+    {
+      "name": "alma-send-file",
+      "path": "codex-skills/alma-send-file",
+      "folder": "alma-send-file",
+      "category": "开发与协作"
+    },
+    {
+      "name": "swarm",
+      "path": "codex-skills/alma-swarm",
+      "folder": "alma-swarm",
+      "category": "开发与协作"
+    },
+    {
+      "name": "benchmark-paper-template",
+      "path": "codex-skills/benchmark-paper-template",
+      "folder": "benchmark-paper-template",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "bilibili-render-pdf",
+      "path": "codex-skills/bilibili-render-pdf",
+      "folder": "bilibili-render-pdf",
+      "category": "视频学习与翻译"
+    },
+    {
+      "name": "bilingual-video-study-kit",
+      "path": "codex-skills/bilingual-video-study-kit",
+      "folder": "bilingual-video-study-kit",
+      "category": "视频学习与翻译"
+    },
+    {
+      "name": "codex-claude-review",
+      "path": "codex-skills/codex-claude-review",
+      "folder": "codex-claude-review",
+      "category": "开发与协作"
+    },
+    {
+      "name": "deep-research",
+      "path": "codex-skills/deep-research",
+      "folder": "deep-research",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "defense-beating-simulator",
+      "path": "codex-skills/defense-beating-simulator",
+      "folder": "defense-beating-simulator",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "document-format-skills",
+      "path": "codex-skills/document-format-skills",
+      "folder": "document-format-skills",
+      "category": "文档与演示"
+    },
+    {
+      "name": "drawio-reconstruction",
+      "path": "codex-skills/drawio-reconstruction",
+      "folder": "drawio-reconstruction",
+      "category": "文档与演示"
+    },
+    {
+      "name": "e2e-testing",
+      "path": "codex-skills/e2e-testing",
+      "folder": "e2e-testing",
+      "category": "开发与协作"
+    },
+    {
+      "name": "engineering-lab-report",
+      "path": "codex-skills/engineering-lab-report",
+      "folder": "engineering-lab-report",
+      "category": "文档与演示"
+    },
+    {
+      "name": "figure-designer",
+      "path": "codex-skills/figure-designer",
+      "folder": "figure-designer",
+      "category": "绘图与分析"
+    },
+    {
+      "name": "fpga-development",
+      "path": "codex-skills/fpga-development",
+      "folder": "fpga-development",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "frontend-patterns",
+      "path": "codex-skills/frontend-patterns",
+      "folder": "frontend-patterns",
+      "category": "开发与协作"
+    },
+    {
+      "name": "harmonyos-arkts-development",
+      "path": "codex-skills/harmonyos-arkts-development",
+      "folder": "harmonyos-arkts-development",
+      "category": "开发与协作"
+    },
+    {
+      "name": "hatch-pet",
+      "path": "codex-skills/hatch-pet",
+      "folder": "hatch-pet",
+      "category": "开发与协作"
+    },
+    {
+      "name": "idea-evaluator",
+      "path": "codex-skills/idea-evaluator",
+      "folder": "idea-evaluator",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "intro-drafter",
+      "path": "codex-skills/intro-drafter",
+      "folder": "intro-drafter",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "lab-report-from-template",
+      "path": "codex-skills/lab-report-from-template",
+      "folder": "lab-report-from-template",
+      "category": "文档与演示"
+    },
+    {
+      "name": "modelsim-headless",
+      "path": "codex-skills/modelsim-headless",
+      "folder": "modelsim-headless",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "nature-academic-search",
+      "path": "codex-skills/nature-academic-search",
+      "folder": "nature-academic-search",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-citation",
+      "path": "codex-skills/nature-citation",
+      "folder": "nature-citation",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-data",
+      "path": "codex-skills/nature-data",
+      "folder": "nature-data",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-downloader",
+      "path": "codex-skills/nature-downloader",
+      "folder": "nature-downloader",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-experiment-log",
+      "path": "codex-skills/nature-experiment-log",
+      "folder": "nature-experiment-log",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-figure",
+      "path": "codex-skills/nature-figure",
+      "folder": "nature-figure",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-image2ppt",
+      "path": "codex-skills/nature-image2ppt",
+      "folder": "nature-image2ppt",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-literature-pipeline",
+      "path": "codex-skills/nature-literature-pipeline",
+      "folder": "nature-literature-pipeline",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-paper-card",
+      "path": "codex-skills/nature-paper-card",
+      "folder": "nature-paper-card",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-paper-to-patent",
+      "path": "codex-skills/nature-paper-to-patent",
+      "folder": "nature-paper-to-patent",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-paper-trans",
+      "path": "codex-skills/nature-paper-trans",
+      "folder": "nature-paper-trans",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-paper-xray",
+      "path": "codex-skills/nature-paper-xray",
+      "folder": "nature-paper-xray",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-paper2ppt",
+      "path": "codex-skills/nature-paper2ppt",
+      "folder": "nature-paper2ppt",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-paper2word",
+      "path": "codex-skills/nature-paper2word",
+      "folder": "nature-paper2word",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-polishing",
+      "path": "codex-skills/nature-polishing",
+      "folder": "nature-polishing",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "researchwrite",
+      "path": "codex-skills/nature-proposal-writer",
+      "folder": "nature-proposal-writer",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-reader",
+      "path": "codex-skills/nature-reader",
+      "folder": "nature-reader",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-ref-verifier",
+      "path": "codex-skills/nature-ref-verifier",
+      "folder": "nature-ref-verifier",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-response",
+      "path": "codex-skills/nature-response",
+      "folder": "nature-response",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-reviewer",
+      "path": "codex-skills/nature-reviewer",
+      "folder": "nature-reviewer",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-rockmech",
+      "path": "codex-skills/nature-rockmech",
+      "folder": "nature-rockmech",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-shared",
+      "path": "codex-skills/nature-shared",
+      "folder": "nature-shared",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-social-science",
+      "path": "codex-skills/nature-social-science",
+      "folder": "nature-social-science",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-statistics",
+      "path": "codex-skills/nature-statistics",
+      "folder": "nature-statistics",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "nature-writing",
+      "path": "codex-skills/nature-writing",
+      "folder": "nature-writing",
+      "category": "Nature 科研工具"
+    },
+    {
+      "name": "paper-polish",
+      "path": "codex-skills/paper-polish",
+      "folder": "paper-polish",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "paper-review",
+      "path": "codex-skills/paper-review",
+      "folder": "paper-review",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "paper-writer",
+      "path": "codex-skills/paper-writer",
+      "folder": "paper-writer",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "planning-with-files-zh",
+      "path": "codex-skills/planning-with-files-zh",
+      "folder": "planning-with-files-zh",
+      "category": "开发与协作"
+    },
+    {
+      "name": "ppt-master",
+      "path": "codex-skills/ppt-master",
+      "folder": "ppt-master",
+      "category": "文档与演示"
+    },
+    {
+      "name": "pre-submission-reviewer",
+      "path": "codex-skills/pre-submission-reviewer",
+      "folder": "pre-submission-reviewer",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "readable-verilog-always",
+      "path": "codex-skills/readable-verilog-always",
+      "folder": "readable-verilog-always",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-branch-simplify",
+      "path": "codex-skills/readable-verilog-branch-simplify",
+      "folder": "readable-verilog-branch-simplify",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-bus",
+      "path": "codex-skills/readable-verilog-bus",
+      "folder": "readable-verilog-bus",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-classify",
+      "path": "codex-skills/readable-verilog-classify",
+      "folder": "readable-verilog-classify",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-compact",
+      "path": "codex-skills/readable-verilog-compact",
+      "folder": "readable-verilog-compact",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-compare-optimize",
+      "path": "codex-skills/readable-verilog-compare-optimize",
+      "folder": "readable-verilog-compare-optimize",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-debug",
+      "path": "codex-skills/readable-verilog-debug",
+      "folder": "readable-verilog-debug",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-edit",
+      "path": "codex-skills/readable-verilog-edit",
+      "folder": "readable-verilog-edit",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-format",
+      "path": "codex-skills/readable-verilog-format",
+      "folder": "readable-verilog-format",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-fpga",
+      "path": "codex-skills/readable-verilog-fpga",
+      "folder": "readable-verilog-fpga",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-fsm",
+      "path": "codex-skills/readable-verilog-fsm",
+      "folder": "readable-verilog-fsm",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-generate",
+      "path": "codex-skills/readable-verilog-generate",
+      "folder": "readable-verilog-generate",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-generator",
+      "path": "codex-skills/readable-verilog-generator",
+      "folder": "readable-verilog-generator",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-manual",
+      "path": "codex-skills/readable-verilog-manual",
+      "folder": "readable-verilog-manual",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-model",
+      "path": "codex-skills/readable-verilog-model",
+      "folder": "readable-verilog-model",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-pipeline",
+      "path": "codex-skills/readable-verilog-pipeline",
+      "folder": "readable-verilog-pipeline",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-review",
+      "path": "codex-skills/readable-verilog-review",
+      "folder": "readable-verilog-review",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-spec",
+      "path": "codex-skills/readable-verilog-spec",
+      "folder": "readable-verilog-spec",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-verify",
+      "path": "codex-skills/readable-verilog-verify",
+      "folder": "readable-verilog-verify",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "readable-verilog-workspace",
+      "path": "codex-skills/readable-verilog-workspace",
+      "folder": "readable-verilog-workspace",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "rebuttal-guidance",
+      "path": "codex-skills/rebuttal-guidance",
+      "folder": "rebuttal-guidance",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "research-paper-writing",
+      "path": "codex-skills/research-paper-writing",
+      "folder": "research-paper-writing",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "results-analysis",
+      "path": "codex-skills/results-analysis",
+      "folder": "results-analysis",
+      "category": "绘图与分析"
+    },
+    {
+      "name": "ruisibai-writing",
+      "path": "codex-skills/ruisibai-writing",
+      "folder": "ruisibai-writing",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "scientific-critical-thinking",
+      "path": "codex-skills/scientific-critical-thinking",
+      "folder": "scientific-critical-thinking",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "semia",
+      "path": "codex-skills/semia",
+      "folder": "semia",
+      "category": "开发与协作"
+    },
+    {
+      "name": "skill-inspector",
+      "path": "codex-skills/skill-inspector",
+      "folder": "skill-inspector",
+      "category": "开发与协作"
+    },
+    {
+      "name": "skill-router",
+      "path": "codex-skills/skill-router",
+      "folder": "skill-router",
+      "category": "开发与协作"
+    },
+    {
+      "name": "subtitle-refine",
+      "path": "codex-skills/subtitle-refine",
+      "folder": "subtitle-refine",
+      "category": "视频学习与翻译"
+    },
+    {
+      "name": "tech-paper-template",
+      "path": "codex-skills/tech-paper-template",
+      "folder": "tech-paper-template",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "tensor-formula-viz",
+      "path": "codex-skills/tensor-formula-viz",
+      "folder": "tensor-formula-viz",
+      "category": "绘图与分析"
+    },
+    {
+      "name": "the-thesis-defense",
+      "path": "codex-skills/the-thesis-defense",
+      "folder": "the-thesis-defense",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "translator",
+      "path": "codex-skills/translator",
+      "folder": "translator",
+      "category": "视频学习与翻译"
+    },
+    {
+      "name": "undergraduate-prose-polish",
+      "path": "codex-skills/undergraduate-prose-polish",
+      "folder": "undergraduate-prose-polish",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "verification-loop",
+      "path": "codex-skills/verification-loop",
+      "folder": "verification-loop",
+      "category": "开发与协作"
+    },
+    {
+      "name": "vibe-research-workflow",
+      "path": "codex-skills/vibe-research-workflow",
+      "folder": "vibe-research-workflow",
+      "category": "科研写作与答辩"
+    },
+    {
+      "name": "vlsit-rtl-hierarchy-diagram",
+      "path": "codex-skills/vlsit-rtl-hierarchy-diagram",
+      "folder": "vlsit-rtl-hierarchy-diagram",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "vlsit-wavedrom-waveform",
+      "path": "codex-skills/vlsit-wavedrom-waveform",
+      "folder": "vlsit-wavedrom-waveform",
+      "category": "FPGA 与 Verilog"
+    },
+    {
+      "name": "youtube-render-pdf",
+      "path": "codex-skills/youtube-render-pdf",
+      "folder": "youtube-render-pdf",
+      "category": "视频学习与翻译"
+    },
+    {
+      "name": "lead",
+      "path": "agents-skills/alma-lead",
+      "folder": "alma-lead",
+      "category": "开发与协作"
+    },
+    {
+      "name": "alma-send-file",
+      "path": "agents-skills/alma-send-file",
+      "folder": "alma-send-file",
+      "category": "开发与协作"
+    },
+    {
+      "name": "swarm",
+      "path": "agents-skills/alma-swarm",
+      "folder": "alma-swarm",
+      "category": "开发与协作"
+    },
+    {
+      "name": "planning-with-files-zh",
+      "path": "agents-skills/planning-with-files-zh",
+      "folder": "planning-with-files-zh",
+      "category": "开发与协作"
+    },
+    {
+      "name": "resume-writer",
+      "path": "agents-skills/resume-writer",
+      "folder": "resume-writer",
+      "category": "文档与演示"
+    },
+    {
+      "name": "computer-use",
+      "path": "plugin-skills/computer-use/computer-use",
+      "folder": "computer-use",
+      "category": "会话插件"
+    },
+    {
+      "name": "generate-audio",
+      "path": "plugin-skills/audiogen/generate-audio",
+      "folder": "generate-audio",
+      "category": "会话插件"
+    },
+    {
+      "name": "intake",
+      "path": "plugin-skills/creative-production/intake",
+      "folder": "intake",
+      "category": "会话插件"
+    },
+    {
+      "name": "produce",
+      "path": "plugin-skills/creative-production/produce",
+      "folder": "produce",
+      "category": "会话插件"
+    },
+    {
+      "name": "google-docs",
+      "path": "plugin-skills/google-drive/google-docs",
+      "folder": "google-docs",
+      "category": "会话插件"
+    },
+    {
+      "name": "google-drive",
+      "path": "plugin-skills/google-drive/google-drive",
+      "folder": "google-drive",
+      "category": "会话插件"
+    },
+    {
+      "name": "google-drive-comments",
+      "path": "plugin-skills/google-drive/google-drive-comments",
+      "folder": "google-drive-comments",
+      "category": "会话插件"
+    },
+    {
+      "name": "google-sheets",
+      "path": "plugin-skills/google-drive/google-sheets",
+      "folder": "google-sheets",
+      "category": "会话插件"
+    },
+    {
+      "name": "google-slides",
+      "path": "plugin-skills/google-drive/google-slides",
+      "folder": "google-slides",
+      "category": "会话插件"
+    },
+    {
+      "name": "maintain-space",
+      "path": "plugin-skills/pages/maintain-space",
+      "folder": "maintain-space",
+      "category": "会话插件"
+    },
+    {
+      "name": "manage-schedules",
+      "path": "plugin-skills/pages/manage-schedules",
+      "folder": "manage-schedules",
+      "category": "会话插件"
+    },
+    {
+      "name": "organize-space",
+      "path": "plugin-skills/pages/organize-space",
+      "folder": "organize-space",
+      "category": "会话插件"
+    },
+    {
+      "name": "page-comments",
+      "path": "plugin-skills/pages/page-comments",
+      "folder": "page-comments",
+      "category": "会话插件"
+    },
+    {
+      "name": "write-page",
+      "path": "plugin-skills/pages/write-page",
+      "folder": "write-page",
+      "category": "会话插件"
+    },
+    {
+      "name": "plugin-management",
+      "path": "plugin-skills/plugin-management/plugin-management",
+      "folder": "plugin-management",
+      "category": "会话插件"
+    },
+    {
+      "name": "sites",
+      "path": "plugin-skills/sites/sites",
+      "folder": "sites",
+      "category": "会话插件"
+    },
+    {
+      "name": "sites-remix",
+      "path": "plugin-skills/sites/sites-remix",
+      "folder": "sites-remix",
+      "category": "会话插件"
+    },
+    {
+      "name": "video-understanding",
+      "path": "plugin-skills/video-tool/video-understanding",
+      "folder": "video-understanding",
+      "category": "会话插件"
+    },
+    {
+      "name": "create-pet",
+      "path": "plugin-skills/work-pets/create-pet",
+      "folder": "create-pet",
+      "category": "会话插件"
+    },
+    {
+      "name": "pets",
+      "path": "plugin-skills/work-pets/pets",
+      "folder": "pets",
+      "category": "会话插件"
+    },
+    {
+      "name": "update-pet",
+      "path": "plugin-skills/work-pets/update-pet",
+      "folder": "update-pet",
+      "category": "会话插件"
+    },
+    {
+      "name": "Zotero",
+      "path": "plugin-skills/zotero/zotero",
+      "folder": "zotero",
+      "category": "会话插件"
+    },
+    {
+      "name": "documents",
+      "path": "plugin-skills/documents/documents",
+      "folder": "documents",
+      "category": "会话插件"
+    },
+    {
+      "name": "pdf",
+      "path": "plugin-skills/pdf/pdf",
+      "folder": "pdf",
+      "category": "会话插件"
+    },
+    {
+      "name": "Presentations",
+      "path": "plugin-skills/presentations/presentations",
+      "folder": "presentations",
+      "category": "会话插件"
+    },
+    {
+      "name": "excel-live-control",
+      "path": "plugin-skills/spreadsheets/excel-live-control",
+      "folder": "excel-live-control",
+      "category": "会话插件"
+    },
+    {
+      "name": "Spreadsheets",
+      "path": "plugin-skills/spreadsheets/spreadsheets",
+      "folder": "spreadsheets",
+      "category": "会话插件"
+    },
+    {
+      "name": "template-creator",
+      "path": "plugin-skills/template-creator/template-creator",
+      "folder": "template-creator",
+      "category": "会话插件"
+    },
+    {
+      "name": "stop-that-shit",
+      "path": "plugin-skills/stop-that-shit/stop-that-shit",
+      "folder": "stop-that-shit",
+      "category": "会话插件"
+    },
+    {
+      "name": "stss",
+      "path": "plugin-skills/stop-that-shit/stss",
+      "folder": "stss",
+      "category": "会话插件"
+    },
+    {
+      "name": "visualize",
+      "path": "plugin-skills/visualize/visualize",
+      "folder": "visualize",
+      "category": "会话插件"
+    }
+  ],
+  "links": {
+    "codex-skills/benchmark-paper-template": "magpie/benchmark-paper-template",
+    "codex-skills/bilibili-render-pdf": "magpie/bilibili-render-pdf",
+    "codex-skills/codex-claude-review": "magpie/codex-claude-review",
+    "codex-skills/deep-research": "magpie/deep-research",
+    "codex-skills/document-format-skills": "magpie/document-format-skills",
+    "codex-skills/drawio-reconstruction": "magpie/drawio-reconstruction",
+    "codex-skills/e2e-testing": "magpie/e2e-testing",
+    "codex-skills/engineering-lab-report": "magpie/engineering-lab-report",
+    "codex-skills/figure-designer": "magpie/figure-designer",
+    "codex-skills/frontend-patterns": "magpie/frontend-patterns",
+    "codex-skills/harmonyos-arkts-development": "magpie/harmonyos-arkts-development",
+    "codex-skills/hatch-pet": "magpie/hatch-pet",
+    "codex-skills/idea-evaluator": "magpie/idea-evaluator",
+    "codex-skills/intro-drafter": "magpie/intro-drafter",
+    "codex-skills/lab-report-from-template": "magpie/lab-report-from-template",
+    "codex-skills/modelsim-headless": "magpie/modelsim-headless",
+    "codex-skills/nature-figure": "magpie/nature-figure",
+    "codex-skills/nature-paper-xray": "magpie/nature-paper-xray",
+    "codex-skills/nature-shared": "magpie/nature-shared",
+    "codex-skills/paper-polish": "magpie/paper-polish",
+    "codex-skills/paper-writer": "magpie/paper-writer",
+    "codex-skills/planning-with-files-zh": "agents-skills/planning-with-files-zh",
+    "codex-skills/ppt-master": "magpie/ppt-master",
+    "codex-skills/pre-submission-reviewer": "magpie/pre-submission-reviewer",
+    "codex-skills/rebuttal-guidance": "magpie/rebuttal-guidance",
+    "codex-skills/research-paper-writing": "magpie/research-paper-writing",
+    "codex-skills/results-analysis": "magpie/results-analysis",
+    "codex-skills/semia": "magpie/semia",
+    "codex-skills/skill-inspector": "magpie/skill-inspector",
+    "codex-skills/skill-router": "magpie/skill-router",
+    "codex-skills/subtitle-refine": "magpie/subtitle-refine",
+    "codex-skills/tech-paper-template": "magpie/tech-paper-template",
+    "codex-skills/tensor-formula-viz": "magpie/tensor-formula-viz",
+    "codex-skills/verification-loop": "magpie/verification-loop",
+    "codex-skills/vibe-research-workflow": "magpie/vibe-research-workflow",
+    "codex-skills/vlsit-rtl-hierarchy-diagram": "magpie/vlsit-rtl-hierarchy-diagram",
+    "codex-skills/vlsit-wavedrom-waveform": "magpie/vlsit-wavedrom-waveform",
+    "codex-skills/youtube-render-pdf": "magpie/youtube-render-pdf"
   },
-  {
-    "name": "\"openai-docs\"",
-    "path": "codex-skills/.system/openai-docs",
-    "category": "codex-skills"
-  },
-  {
-    "name": "review-agent",
-    "path": "codex-skills/.system/review-agent",
-    "category": "codex-skills"
-  },
-  {
-    "name": "skill-creator",
-    "path": "codex-skills/.system/skill-creator",
-    "category": "codex-skills"
-  },
-  {
-    "name": "skill-installer",
-    "path": "codex-skills/.system/skill-installer",
-    "category": "codex-skills"
-  },
-  {
-    "name": "bilibili-render-pdf",
-    "path": "codex-skills/bilibili-render-pdf",
-    "category": "codex-skills"
-  },
-  {
-    "name": "document-format-skills",
-    "path": "codex-skills/document-format-skills",
-    "category": "codex-skills"
-  },
-  {
-    "name": "e2e-testing",
-    "path": "codex-skills/e2e-testing",
-    "category": "codex-skills"
-  },
-  {
-    "name": "engineering-lab-report",
-    "path": "codex-skills/engineering-lab-report",
-    "category": "codex-skills"
-  },
-  {
-    "name": "frontend-patterns",
-    "path": "codex-skills/frontend-patterns",
-    "category": "codex-skills"
-  },
-  {
-    "name": "harmonyos-arkts-development",
-    "path": "codex-skills/harmonyos-arkts-development",
-    "category": "codex-skills"
-  },
-  {
-    "name": "hatch-pet",
-    "path": "codex-skills/hatch-pet",
-    "category": "codex-skills"
-  },
-  {
-    "name": "lab-report-from-template",
-    "path": "codex-skills/lab-report-from-template",
-    "category": "codex-skills"
-  },
-  {
-    "name": "research-paper-writing",
-    "path": "codex-skills/research-paper-writing",
-    "category": "codex-skills"
-  },
-  {
-    "name": "semia",
-    "path": "codex-skills/semia",
-    "category": "codex-skills"
-  },
-  {
-    "name": "skill-inspector",
-    "path": "codex-skills/skill-inspector",
-    "category": "codex-skills"
-  },
-  {
-    "name": "skill-router",
-    "path": "codex-skills/skill-router",
-    "category": "codex-skills"
-  },
-  {
-    "name": "subtitle-refine",
-    "path": "codex-skills/subtitle-refine",
-    "category": "codex-skills"
-  },
-  {
-    "name": "tensor-formula-viz",
-    "path": "codex-skills/tensor-formula-viz",
-    "category": "codex-skills"
-  },
-  {
-    "name": "verification-loop",
-    "path": "codex-skills/verification-loop",
-    "category": "codex-skills"
-  },
-  {
-    "name": "youtube-render-pdf",
-    "path": "codex-skills/youtube-render-pdf",
-    "category": "codex-skills"
-  },
-  {
-    "name": "planning-with-files-zh",
-    "path": "agents-skills/planning-with-files-zh",
-    "category": "agents-skills"
-  },
-  {
-    "name": "computer-use",
-    "path": "plugin-skills/computer-use/computer-use",
-    "category": "plugin-skills/computer-use"
-  },
-  {
-    "name": "visualize",
-    "path": "plugin-skills/visualize/visualize",
-    "category": "plugin-skills/visualize"
-  },
-  {
-    "name": "google-docs",
-    "path": "plugin-skills/google-drive/google-docs",
-    "category": "plugin-skills/google-drive"
-  },
-  {
-    "name": "google-drive",
-    "path": "plugin-skills/google-drive/google-drive",
-    "category": "plugin-skills/google-drive"
-  },
-  {
-    "name": "google-drive-comments",
-    "path": "plugin-skills/google-drive/google-drive-comments",
-    "category": "plugin-skills/google-drive"
-  },
-  {
-    "name": "google-sheets",
-    "path": "plugin-skills/google-drive/google-sheets",
-    "category": "plugin-skills/google-drive"
-  },
-  {
-    "name": "google-slides",
-    "path": "plugin-skills/google-drive/google-slides",
-    "category": "plugin-skills/google-drive"
-  },
-  {
-    "name": "create-pet",
-    "path": "plugin-skills/work-pets/create-pet",
-    "category": "plugin-skills/work-pets"
-  },
-  {
-    "name": "pets",
-    "path": "plugin-skills/work-pets/pets",
-    "category": "plugin-skills/work-pets"
-  },
-  {
-    "name": "update-pet",
-    "path": "plugin-skills/work-pets/update-pet",
-    "category": "plugin-skills/work-pets"
-  },
-  {
-    "name": "plugin-management",
-    "path": "plugin-skills/plugin-management/plugin-management",
-    "category": "plugin-skills/plugin-management"
-  },
-  {
-    "name": "sites",
-    "path": "plugin-skills/sites/sites",
-    "category": "plugin-skills/sites"
-  },
-  {
-    "name": "documents",
-    "path": "plugin-skills/documents/documents",
-    "category": "plugin-skills/documents"
-  },
-  {
-    "name": "\"pdf\"",
-    "path": "plugin-skills/pdf/pdf",
-    "category": "plugin-skills/pdf"
-  },
-  {
-    "name": "Presentations",
-    "path": "plugin-skills/presentations/presentations",
-    "category": "plugin-skills/presentations"
-  },
-  {
-    "name": "template-creator",
-    "path": "plugin-skills/template-creator/template-creator",
-    "category": "plugin-skills/template-creator"
-  },
-  {
-    "name": "\"excel-live-control\"",
-    "path": "plugin-skills/spreadsheets/excel-live-control",
-    "category": "plugin-skills/spreadsheets"
-  },
-  {
-    "name": "\"Spreadsheets\"",
-    "path": "plugin-skills/spreadsheets/spreadsheets",
-    "category": "plugin-skills/spreadsheets"
+  "versions": {
+    "plugin-skills/computer-use": "26.1218.51550",
+    "plugin-skills/audiogen": "1.0.25",
+    "plugin-skills/creative-production": "0.1.25",
+    "plugin-skills/google-drive": "0.1.32",
+    "plugin-skills/pages": "0.1.50",
+    "plugin-skills/plugin-management": "0.1.2-proactive.1",
+    "plugin-skills/sites": "1.1.7",
+    "plugin-skills/video-tool": "0.3.6",
+    "plugin-skills/work-pets": "0.1.10",
+    "plugin-skills/zotero": "0.1.2",
+    "plugin-skills/documents": "26.1221.11919",
+    "plugin-skills/pdf": "26.1221.11919",
+    "plugin-skills/presentations": "26.1221.11919",
+    "plugin-skills/spreadsheets": "26.1221.11919",
+    "plugin-skills/template-creator": "26.1221.11919",
+    "plugin-skills/stop-that-shit": "0.2.5",
+    "plugin-skills/visualize": "1.1.1"
   }
-]
+}

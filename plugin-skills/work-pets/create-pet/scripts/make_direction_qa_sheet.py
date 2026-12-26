@@ -14,7 +14,7 @@ CELL_WIDTH = 192
 CELL_HEIGHT = 208
 LOOK_ROW_INDEX = 9
 NEUTRAL_ROW_INDEX = 0
-NEUTRAL_COLUMN_INDEX = 0
+NEUTRAL_COLUMN_INDEX = 6
 LABEL_HEIGHT = 26
 FOCUS_PADDING = 18
 LOOK_DIRECTION_LABELS = [
@@ -35,6 +35,18 @@ LOOK_DIRECTION_LABELS = [
     ("315", "up-left"),
     ("337.5", "up-left"),
 ]
+
+
+def neutral_column_index(atlas: Image.Image) -> int:
+    cell = atlas.crop(
+        (
+            NEUTRAL_COLUMN_INDEX * CELL_WIDTH,
+            NEUTRAL_ROW_INDEX * CELL_HEIGHT,
+            (NEUTRAL_COLUMN_INDEX + 1) * CELL_WIDTH,
+            (NEUTRAL_ROW_INDEX + 1) * CELL_HEIGHT,
+        )
+    )
+    return NEUTRAL_COLUMN_INDEX if cell.getbbox() is not None else 0
 
 
 def paste_labeled_cell(
@@ -136,7 +148,7 @@ def main() -> None:
         atlas,
         label="neutral",
         row_index=NEUTRAL_ROW_INDEX,
-        column_index=NEUTRAL_COLUMN_INDEX,
+        column_index=neutral_column_index(atlas),
         output_column=0,
         output_row=0,
     )

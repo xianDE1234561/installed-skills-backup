@@ -1,0 +1,4 @@
+interface:
+  display_name: "Paper Review"
+  short_description: "Evidence-led scientific manuscript review and protected polishing"
+  default_prompt: "Use $paper-review to review scientific validity and text quality without editing the source."

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only, source-free OOXML checks for connectors and native table fit."""
+"""Read-only OOXML checks for presentation structure and declared requirements."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
-import itertools
 import json
 import math
 import posixpath
@@ -15,6 +14,7 @@ import sys
 import unicodedata
 import zipfile
 import zlib
+from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -26,12 +26,15 @@ SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+from inspect_evidence_panels import table_panel_review
+
 NS = {
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "pr": "http://schemas.openxmlformats.org/package/2006/relationships",
     "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
+    "cx": "http://schemas.microsoft.com/office/drawing/2014/chartex",
 }
 EMU_PER_INCH = 914400
 EMU_PER_POINT = 12700
@@ -41,13 +44,14 @@ FOOTER_REGION = 0.20
 # Keep structural and explicitly declared requirements in the blocking findings.
 STYLE_REVIEW_KINDS = frozenset(
     {
-        "connector_over_text",
-        "wrapped_presentation_title_subtitle_overlap",
         "single_line_text_overflow",
-        "substantial_text_frame_overlap",
-        "repeated_wrapped_body_heading_overlap",
+        "empty_text_placeholder",
         "object_outside_slide_boundary",
+        "connector_endpoint_outside_target",
+        "connector_source_comparison_needed",
         "native_table_overflow",
+        "full_width_table_with_metric_row",
+        "compact_table_with_separate_section_below",
         "redundant_charts_duplicate_table",
         "zero_padded_slide_folio",
         "incorrect_or_missing_actual_slide_folio",
@@ -423,6 +427,8 @@ def _slide_objects(root: ET.Element) -> list[SlideObject]:
         raise ValueError("slide has no shape tree")
     objects = []
     for z, element in enumerate(tree):
+        if not isinstance(element.tag, str):  # lxml preserves comments and processing instructions.
+            continue
         kind = _local(element)
         if kind not in {"sp", "pic", "cxnSp", "graphicFrame"}:
             continue
@@ -442,109 +448,6 @@ def _slide_objects(root: ET.Element) -> list[SlideObject]:
             )
         )
     return objects
-
-
-def _connector_points(connector: SlideObject) -> list[tuple[float, float]]:
-    transform = connector.element.find("p:spPr/a:xfrm", NS)
-    geometry = connector.element.find("p:spPr/a:prstGeom", NS)
-    preset = (
-        geometry.get("prst", "straightConnector1") if geometry is not None else "straightConnector1"
-    )
-    flip_h = transform is not None and transform.get("flipH") == "1"
-    flip_v = transform is not None and transform.get("flipV") == "1"
-    x1, x2 = connector.box.x, connector.box.right
-    y1, y2 = connector.box.y, connector.box.bottom
-    if flip_h:
-        x1, x2 = x2, x1
-    if flip_v:
-        y1, y2 = y2, y1
-    if preset == "bentConnector2":
-        return [(x1, y1), (x2, y1), (x2, y2)]
-    if preset in {"bentConnector3", "bentConnector4", "bentConnector5"}:
-        midpoint = (x1 + x2) / 2
-        return [(x1, y1), (midpoint, y1), (midpoint, y2), (x2, y2)]
-    return [(x1, y1), (x2, y2)]
-
-
-def _is_connector_like(item: SlideObject) -> bool:
-    if item.kind == "cxnSp":
-        return True
-    if item.kind != "sp" or item.has_text:
-        return False
-    line = item.element.find("p:spPr/a:ln", NS)
-    if line is None:
-        return False
-    return line.find("a:headEnd", NS) is not None or line.find("a:tailEnd", NS) is not None
-
-
-def _segment_crosses_interior(
-    start: tuple[float, float], end: tuple[float, float], box: Box
-) -> bool:
-    """Liang-Barsky clipping; exclude endpoint-only and boundary-only contact."""
-    inset = min(EMU_PER_INCH * 0.015, box.width / 4, box.height / 4)
-    if inset <= 0:
-        return False
-    left, right = box.x + inset, box.right - inset
-    top, bottom = box.y + inset, box.bottom - inset
-    dx, dy = end[0] - start[0], end[1] - start[1]
-    low, high = 0.0, 1.0
-    for direction, distance in (
-        (-dx, start[0] - left),
-        (dx, right - start[0]),
-        (-dy, start[1] - top),
-        (dy, bottom - start[1]),
-    ):
-        if direction == 0:
-            if distance < 0:
-                return False
-            continue
-        ratio = distance / direction
-        if direction < 0:
-            low = max(low, ratio)
-        else:
-            high = min(high, ratio)
-        if low > high:
-            return False
-    return high - low > 1e-8
-
-
-def _endpoint_ids(connector: SlideObject) -> set[str]:
-    properties = connector.element.find("p:nvCxnSpPr/p:cNvCxnSpPr", NS)
-    return (
-        {child.get("id", "") for child in properties if child.get("id")}
-        if properties is not None
-        else set()
-    )
-
-
-def _connector_findings(slide_number: int, objects: list[SlideObject]) -> list[dict[str, Any]]:
-    findings = []
-    for connector in (item for item in objects if _is_connector_like(item)):
-        endpoints = _endpoint_ids(connector)
-        points = _connector_points(connector)
-        for text_object in objects:
-            if (
-                text_object.kind != "sp"
-                or not text_object.has_text
-                or text_object.object_id in endpoints
-                or connector.z < text_object.z
-            ):
-                continue
-            if any(
-                _segment_crosses_interior(start, end, text_object.box)
-                for start, end in itertools.pairwise(points)
-            ):
-                findings.append(
-                    {
-                        "kind": "connector_over_text",
-                        "slide": slide_number,
-                        "connector_id": connector.object_id,
-                        "text_object_id": text_object.object_id,
-                        "connector_z": connector.z,
-                        "text_z": text_object.z,
-                    }
-                )
-    return findings
 
 
 def _occupied_text_vertical_band(item: SlideObject) -> tuple[float, float]:
@@ -642,6 +545,56 @@ def _presentation_heading_pair(
     return title, min(subtitles, key=lambda item: item.box.y) if subtitles else None
 
 
+def _sentence_period(content: str) -> bool:
+    # Preserve punctuation inside quotations, abbreviations, and ellipses.
+    return content.endswith(".") and not content.endswith("...") and not re.search(
+        r"(?:\b(?:[A-Za-z]\.){2,}|\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|Inc|Ltd|Co|Corp|"
+        r"etc|vs|No|Dept|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.)$",
+        content, flags=re.IGNORECASE,
+    )
+
+
+def _semantic_heading_roles(root: ET.Element):
+    """Yield text only for explicit roles, regardless of inherited geometry."""
+    tree = root.find("p:cSld/p:spTree", NS)
+    if tree is None:
+        return
+    pending = list(reversed(tree))
+    while pending:
+        shape = pending.pop()
+        kind = _local(shape)
+        if kind not in {"sp", "grpSp"}:
+            continue
+        properties = shape.find("p:nvGrpSpPr/p:cNvPr" if kind == "grpSp" else "p:nvSpPr/p:cNvPr", NS)
+        if properties is None or properties.get("hidden", "0").lower() in {"true", "1"}:
+            continue
+        if kind == "grpSp":
+            pending.extend(reversed(list(shape)))
+            continue
+        placeholder = shape.find("p:nvSpPr/p:nvPr/p:ph", NS)
+        role = {"title": "title", "ctrTitle": "title", "subTitle": "subtitle"}.get(
+            placeholder.get("type") if placeholder is not None else None
+        )
+        if role is None:
+            # Some exporters append the display text to an explicit exhibit role.
+            name = re.sub(r"[_-]+", " ", properties.get("name", "")).strip().casefold()
+            match = re.fullmatch(
+                r"(?:(?:slide|cover|section|panel|exhibit|presentation|contents|chart)\s+)?"
+                r"(title|subtitle|heading)(?:\s+placeholder)?(?:\s*\d+)?", name
+            )
+            if not match:
+                match = re.fullmatch(r"(?:panel|exhibit|chart)\s+(heading|title)\s+\S.*", name, re.DOTALL)
+            if not match:
+                continue
+            role = match.group(1)
+        text = " ".join(
+            "".join(node.text or "" for node in paragraph.findall(".//a:t", NS))
+            for paragraph in shape.findall("p:txBody/a:p", NS)
+        ).strip()
+        if text:
+            yield properties.get("id", ""), role, text
+
+
 def _heading_punctuation_findings(
     slide_number: int, objects: list[SlideObject], slide_width: float, slide_height: float
 ) -> list[dict[str, Any]]:
@@ -671,12 +624,7 @@ def _heading_punctuation_findings(
                     "heading_role": role,
                 }
             )
-        abbreviation = re.search(
-            r"(?:\b(?:[A-Za-z]\.){2,}|\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|Inc|Ltd|Co|etc|vs)\.)$",
-            content,
-            flags=re.IGNORECASE,
-        )
-        if content.endswith(".") and abbreviation is None:
+        if _sentence_period(content):
             findings.append(
                 {
                     "kind": "presentation_heading_trailing_full_stop",
@@ -689,82 +637,74 @@ def _heading_punctuation_findings(
     return findings
 
 
-def _heading_fit_findings(
-    slide_number: int, objects: list[SlideObject], slide_width: float, slide_height: float
-) -> list[dict[str, Any]]:
-    """Reject only proven bold-font title wrapping into an actual subtitle."""
+# Maximum measured Arial Bold kerning reduction in thousandths of an em,
+# rounded up to the next 0.01 em. The excess keeps the width a lower bound.
+_ARIAL_BOLD_KERN_REDUCTION = {
+    pair: reduction for reduction, pairs in (
+        (10, (
+            'Wi',
+        )),
+        (20, (
+            ' Y', 'Aw', 'L ', 'P ', 'RV', 'RW', 'TO', 'Ti', 'Vi', 'W:',
+            'W;', 'We', 'Wo', 'Wr', 'Wu', 'Wy', 'Y ',
+        )),
+        (30, (
+            'W-',
+        )),
+        (40, (
+            ' A', 'A ', 'Av', 'Ay', 'Ly', 'RY', 'Vu', 'Vy', 'Wa', 'Yi',
+            'w,', 'w.', '’s', '’’',
+        )),
+        (60, (
+            '11', 'AW', 'A’', 'FA', 'LW', 'L’', 'T-', 'Tr', 'V-', 'V:',
+            'V;', 'Va', 'Ve', 'Vr', 'W,', 'W.', 'WA', 'Y-', 'Ya', 'Ye',
+            'Yp', 'Yu', 'Yv', 'r,', 'r.', '’ ',
+        )),
+        (80, (
+            'AT', 'AV', 'LT', 'LV', 'PA', 'TA', 'Ta', 'Tc', 'Te', 'To',
+            'Ts', 'Tu', 'Tw', 'Ty', 'VA', 'Vo', 'Y:', 'Y;', 'Yo', 'Yq',
+            'v,', 'v.', 'y,', 'y.',
+        )),
+        (100, (
+            'AY', 'LY', 'V,', 'V.', 'YA',
+        )),
+        (120, (
+            'F,', 'F.', 'T,', 'T.', 'T:', 'T;', 'Y,', 'Y.',
+        )),
+        (130, (
+            'P,', 'P.',
+        )),
+    ) for pair in pairs
+}
 
-    headings = _presentation_heading_pair(objects, slide_width, slide_height)
-    if headings is None or headings[1] is None:
-        return []
-    title, subtitle = headings
-    body = title.element.find("p:txBody/a:bodyPr", NS)
-    if body is None or body.find("a:noAutofit", NS) is None or body.get("wrap", "square") == "none":
-        return []
-    paragraph = title.element.find("p:txBody/a:p", NS)
-    assert paragraph is not None
-    if paragraph.find("a:br", NS) is not None:
-        return []
-    runs = paragraph.findall("a:r", NS)
-    if len(runs) != 1:
-        return []
-    properties = runs[0].find("a:rPr", NS)
-    node = runs[0].find("a:t", NS)
-    latin = properties.find("a:latin", NS) if properties is not None else None
-    if (
-        properties is None
-        or node is None
-        or latin is None
-        or properties.get("b") != "1"
-        or not properties.get("sz")
-    ):
-        return []
-    family = latin.get("typeface", "").casefold().replace(" ", "")
+
+def _minimum_bold_latin_width(text: str, face: str, size: float) -> float | None:
+    """Conservative width in points for supported, unmodified bold Latin runs."""
+    family = face.casefold()
     if family in {"arial", "arialmt"}:
         advances = _ARIAL_BOLD_ASCII_ADVANCES
-    elif family in {"helveticaneue", "helveticaneue-bold"}:
+        extra = {"–": 556, "’": 278}
+    elif family in {"helvetica neue", "helveticaneue-bold"}:
         advances = _HELVETICA_NEUE_BOLD_ASCII_ADVANCES
+        extra = {"–": 500, "’": 278}
     else:
-        return []
-    content = node.text or ""
-    if len(content) < 30 or any(ord(value) < 32 or ord(value) > 126 for value in content):
-        return []
-    point_size = float(properties.get("sz", "0")) / 100.0
-    usable_width = (
-        title.box.width - float(body.get("lIns", 91440)) - float(body.get("rIns", 91440))
-    ) / EMU_PER_POINT
-    measured_width = sum(advances[ord(value) - 32] for value in content) * point_size / 1000.0
-    if usable_width <= 0 or measured_width <= usable_width + 0.25:
-        return []
-    # A normal native word wrap needs at least two full lines. Only fail when
-    # those actual font-aware lines physically enter the subtitle glyph band.
-    actual_bottom = (
-        title.box.y
-        + float(body.get("tIns", DEFAULT_VERTICAL_MARGIN))
-        + 2 * point_size * _paragraph_line_spacing(paragraph) * EMU_PER_POINT
+        return None
+    if any(not (32 <= ord(c) <= 126 or c in extra) for c in text):
+        return None
+    measured = sum(extra[c] if c in extra else advances[ord(c) - 32] for c in text) * size / 1000
+    if family in {"arial", "arialmt"}:
+        kerning = sum(_ARIAL_BOLD_KERN_REDUCTION.get(text[i:i + 2], 0) for i in range(len(text) - 1))
+        # Advances are tabulated to the nearest 1/1000 em.
+        return measured - (kerning + len(text) * 0.5) * size / 1000
+    # These Latin pairs can tighten in Helvetica Neue Bold.
+    # Discount each by the largest measured reduction across both faces
+    # (0.179 em, rounded up) to avoid treating nominal advance as ink width.
+    pairs = re.finditer(
+        r"(?= [AY]|11|[AL][ TVWYvwy’]|F[,.A]|P[ ,.A]|R[TVWY]|"
+        r"T[,.:;AOaceiorsuwy-]|[VW][,.:;Aaeioruy-]|Y[ ,.:;Aaeiopquv-]|"
+        r"ff|r[,.:cdegoq-]|[vwy][,.]|’[ st’])", text,
     )
-    subtitle_body = subtitle.element.find("p:txBody/a:bodyPr", NS)
-    subtitle_top = subtitle.box.y + float(
-        subtitle_body.get("tIns", DEFAULT_VERTICAL_MARGIN)
-        if subtitle_body is not None
-        else DEFAULT_VERTICAL_MARGIN
-    )
-    overlap = (actual_bottom - subtitle_top) / EMU_PER_POINT
-    if overlap < 2.0:
-        return []
-    return [
-        {
-            "kind": "wrapped_presentation_title_subtitle_overlap",
-            "slide": slide_number,
-            "title_object_id": title.object_id,
-            "subtitle_object_id": subtitle.object_id,
-            "font_family": latin.get("typeface", ""),
-            "font_size_pt": round(point_size, 2),
-            "usable_width_pt": round(usable_width, 2),
-            "measured_width_pt": round(measured_width, 2),
-            "predicted_subtitle_overlap_pt": round(overlap, 2),
-        }
-    ]
+    return measured - sum(0.18 * size for _ in pairs)
 
 
 def _text_overflow_findings(slide_number: int, objects: list[SlideObject]) -> list[dict[str, Any]]:
@@ -910,105 +850,126 @@ def _dense_bold_paragraph_findings(
     return findings
 
 
-def _text_overlap_findings(slide_number: int, objects: list[SlideObject]) -> list[dict[str, Any]]:
-    """Flag substantial sibling text-frame intersections without exporting text."""
+# Keep both validator reports below the finalizer's stdout limit on dense decks.
+CONNECTOR_EXAMPLE_LIMIT = 100
+CREATION = (
+    "p:nvCxnSpPr/p:cNvPr/a:extLst/a:ext/{http://schemas.microsoft.com/office/drawing/2014/main}creationId"
+)
+LINKS = "p:nvCxnSpPr/p:cNvCxnSpPr/"
 
+
+def _bindings(item):
+    return tuple(item.element.find(LINKS + name, NS) for name in ("a:stCxn", "a:endCxn"))
+
+
+def _targets(item):
+    return tuple(
+        (link.get("id"), link.get("idx")) if link is not None else None for link in _bindings(item)
+    )
+
+
+def _creation_id(item):
+    node = item.element.find(CREATION, NS)
+    return node.get("id", "").upper() if node is not None else ""
+
+
+def _straight_endpoints(item: SlideObject) -> tuple[tuple[float, float], ...]:
+    if item.kind != "cxnSp" or not item.object_id:
+        return ()
+    preset = item.element.find("p:spPr/a:prstGeom", NS)
+    if preset is None or preset.get("prst") not in {"line", "straightConnector1"}:
+        return ()
+    transform = item.element.find("p:spPr/a:xfrm", NS)
+    if transform is None or transform.get("rot", "0") != "0":
+        return ()
+    xs, ys = (item.box.x, item.box.right), (item.box.y, item.box.bottom)
+    if transform.get("flipH") in {"1", "true"}:
+        xs = xs[::-1]
+    if transform.get("flipV") in {"1", "true"}:
+        ys = ys[::-1]
+    return tuple(zip(xs, ys))
+
+
+def _connector_gaps(objects: list[SlideObject]) -> set[tuple[str, str, str, float, float]]:
+    """Only compare straight lines and targets in the same unrotated slide coordinates."""
+    by_id = {item.object_id: item for item in objects}
+    if len(by_id) != len(objects):
+        return set()
+    gaps = set()
+    for item in objects:
+        for tag, (x, y) in zip(("stCxn", "endCxn"), _straight_endpoints(item)):
+            link = item.element.find(LINKS + f"a:{tag}", NS)
+            target = by_id.get(link.get("id")) if link is not None else None
+            if target is None or target.kind not in {"sp", "pic"}:
+                continue
+            target_transform = target.element.find("p:spPr/a:xfrm", NS)
+            if target_transform is None or target_transform.get("rot", "0") != "0":
+                continue
+            box = target.box
+            # Compare the signed gap, independent of joint moves and distant edges.
+            dx = x - min(max(x, box.x), box.right)
+            dy = y - min(max(y, box.y), box.bottom)
+            if math.hypot(dx, dy) > 2 * EMU_PER_POINT:
+                gaps.add((item.object_id, tag, target.object_id, dx, dy))
+    return gaps
+
+
+def _uncompared_connectors(objects, gaps):
+    """Count displaced duplicates without inferring which ones are new."""
+    misses = Counter(identity for identity, *_ in gaps)
+    aligned = set()
+    displaced = []
+    for item in objects:
+        if not _straight_endpoints(item) or not (creation := _creation_id(item)):
+            continue
+        key = (creation, _targets(item))
+        if misses[item.object_id] == 0:
+            aligned.add(key)
+        elif misses[item.object_id] == 2:
+            displaced.append((item.object_id, key))
+    return [identity for identity, key in displaced if key in aligned]
+
+
+def _new_connector_findings(source_path: Path, presentation: ET.Element, gaps_by_slide: dict) -> list[dict]:
+    from native_quantitative_chart_gate import _safe_xml
+
+    # A save can renumber slide parts or reorder slides without changing their IDs.
+    def slide_ids(root: ET.Element) -> list[str]:
+        return [s.get("id", "") for s in root.findall("p:sldIdLst/p:sldId", NS)]
+
+    total = 0
     findings = []
-    text_objects = [item for item in objects if item.kind == "sp" and item.has_text]
-    for index, left in enumerate(text_objects):
-        left_area = left.box.width * left.box.height
-        if left_area <= 0:
-            continue
-        for right in text_objects[index + 1 :]:
-            right_area = right.box.width * right.box.height
-            if right_area <= 0:
-                continue
-            overlap_width = min(left.box.right, right.box.right) - max(left.box.x, right.box.x)
-            overlap_height = min(left.box.bottom, right.box.bottom) - max(left.box.y, right.box.y)
-            if overlap_width <= 0 or overlap_height <= 0:
-                continue
-            left_top, left_bottom = _occupied_text_vertical_band(left)
-            right_top, right_bottom = _occupied_text_vertical_band(right)
-            if min(left_bottom, right_bottom) <= max(left_top, right_top):
-                continue
-            left_start, left_end = _occupied_text_horizontal_band(left)
-            right_start, right_end = _occupied_text_horizontal_band(right)
-            if min(left_end, right_end) <= max(left_start, right_start):
-                continue
-            intersection = overlap_width * overlap_height
-            if (
-                intersection / min(left_area, right_area) < 0.42
-                or intersection / max(left_area, right_area) < 0.16
-            ):
-                continue
-            findings.append(
-                {
-                    "kind": "substantial_text_frame_overlap",
-                    "slide": slide_number,
-                    "left_object_id": left.object_id,
-                    "right_object_id": right.object_id,
-                    "overlap_height_in": round(overlap_height / EMU_PER_INCH, 4),
-                    "overlap_width_in": round(overlap_width / EMU_PER_INCH, 4),
-                }
-            )
+    with zipfile.ZipFile(source_path) as original:
+        source = _safe_xml(original, "ppt/presentation.xml")
+        current_ids, original_ids = slide_ids(presentation), slide_ids(source)
+        if any(not ids or "" in ids or len(set(ids)) != len(ids) for ids in (current_ids, original_ids)):
+            return []
+        source_parts = dict(zip(original_ids, _slide_parts(original, source), strict=True))
+        for number, gaps in gaps_by_slide.items():
+            part = source_parts.get(current_ids[number - 1])
+            if part:
+                try:
+                    previous = _slide_objects(_safe_xml(original, part))
+                except ValueError:
+                    # Unsupported source geometry cannot establish a new gap.
+                    continue
+                gaps = gaps - _connector_gaps(previous)
+            total += len(gaps)
+            for connector, tag, target, *_ in sorted(gaps)[:CONNECTOR_EXAMPLE_LIMIT - len(findings)]:
+                findings.append({
+                    "kind": "connector_endpoint_outside_target",
+                    "slide": number,
+                    "object_id": connector,
+                    "endpoint": tag,
+                    "target_id": target,
+                })
+    if total > len(findings):
+        return [{
+            "kind": "connector_endpoint_outside_target",
+            "endpoint_count": total,
+            "examples": findings,
+        }]
     return findings
-
-
-def _repeated_wrapped_body_heading_overlap_findings(
-    slide_number: int, objects: list[SlideObject]
-) -> list[dict[str, Any]]:
-    """Detect repeated wrapped-description collisions with following headings."""
-
-    pairs = []
-    text_objects = [item for item in objects if item.kind == "sp" and item.has_text]
-    for body_item in text_objects:
-        body = body_item.element.find("p:txBody/a:bodyPr", NS)
-        if body is None or body.get("wrap", "square") == "none":
-            continue
-        paragraphs = body_item.element.findall("p:txBody/a:p", NS)
-        if len(paragraphs) != 1:
-            continue
-        usable_width = (
-            body_item.box.width - float(body.get("lIns", 91440)) - float(body.get("rIns", 91440))
-        )
-        if usable_width <= 0 or _paragraph_lines(paragraphs[0], usable_width) < 2:
-            continue
-        for heading_item in text_objects:
-            if heading_item.object_id == body_item.object_id:
-                continue
-            if heading_item.box.y <= body_item.box.y:
-                continue
-            if abs(heading_item.box.x - body_item.box.x) > 2 * EMU_PER_POINT:
-                continue
-            overlap_height = body_item.box.bottom - heading_item.box.y
-            if overlap_height < EMU_PER_POINT:
-                continue
-            overlap_width = min(body_item.box.right, heading_item.box.right) - max(
-                body_item.box.x, heading_item.box.x
-            )
-            if overlap_width < min(body_item.box.width, heading_item.box.width) * 0.8:
-                continue
-            heading_body = heading_item.element.find("p:txBody/a:bodyPr", NS)
-            if heading_body is None or heading_body.get("wrap", "square") != "none":
-                continue
-            heading_paragraphs = heading_item.element.findall("p:txBody/a:p", NS)
-            if len(heading_paragraphs) != 1:
-                continue
-            properties = [run.find("a:rPr", NS) for run in heading_paragraphs[0].findall("a:r", NS)]
-            if not properties or not all(
-                value is not None and value.get("b") == "1" for value in properties
-            ):
-                continue
-            pairs.append(
-                {
-                    "kind": "repeated_wrapped_body_heading_overlap",
-                    "slide": slide_number,
-                    "body_object_id": body_item.object_id,
-                    "heading_object_id": heading_item.object_id,
-                    "overlap_height_pt": round(overlap_height / EMU_PER_POINT, 2),
-                }
-            )
-    return pairs if len(pairs) >= 2 else []
 
 
 def _slide_boundary_findings(
@@ -1093,6 +1054,123 @@ def _effective_row_height(row: ET.Element, columns: list[float]) -> float:
     return required
 
 
+def _single_line_row_floor(row: ET.Element) -> float:
+    """Use cell padding and the measured single-line floor for known faces."""
+    height = float(row.get("h", "0"))
+    for cell in row.findall("a:tc", NS):
+        if cell.get("rowSpan", "1") != "1" or cell.get("vMerge") in {"1", "true"}:
+            continue
+        properties = cell.find("a:tcPr", NS)
+        body = cell.find("a:txBody/a:bodyPr", NS)
+        if (properties is None or body is None or body.get("vert", "horz") != "horz"
+                or body.find("a:normAutofit", NS) is not None):
+            continue
+        padding = float(properties.get("marT", "0")) + float(properties.get("marB", "0"))
+        for para in cell.findall("a:txBody/a:p", NS):
+            if para.find("a:pPr/a:lnSpc", NS) is not None:
+                continue
+            for run in para.findall("a:r", NS):
+                style = run.find("a:rPr", NS)
+                if style is not None and style.get("sz") and run.findtext("a:t", "", NS).strip():
+                    em = float(style.attrib["sz"]) * EMU_PER_POINT / 100
+                    face = style.find("a:latin", NS)
+                    # Native PowerPoint advances a default-spaced Aptos table line
+                    # by 1.2 em. Keep the lower bound for other/unresolved faces.
+                    if face is not None and face.get("typeface", "").casefold() == "aptos":
+                        em *= _paragraph_line_spacing(para)
+                    height = max(height, padding + em)
+    return height
+
+
+def _table_body_collisions(
+    slide_number: int, table_object: SlideObject, rows: list[ET.Element],
+    declared_bottom: float, objects: list[SlideObject], slide_height: float,
+) -> list[dict[str, Any]]:
+    props = table_object.element.find("p:nvGraphicFramePr/p:cNvPr", NS)
+    transform = table_object.element.find("p:xfrm", NS)
+    if (props is None or props.get("hidden", "").lower() in {"true", "1", "on"}
+            or transform is None or transform.get("rot", "0") != "0"):
+        return []
+    minimum_bottom = table_object.box.y + sum(_single_line_row_floor(row) for row in rows)
+    # A warning may reflect guessed wraps or a nearby footer. Block only when
+    # the single-line floor crosses visible body copy below the authored frame.
+    frame_bottom = max(declared_bottom, table_object.box.bottom)
+    if minimum_bottom <= frame_bottom + 4 * EMU_PER_POINT:
+        return []
+    findings = []
+    for item in objects:
+        if (item.kind != "sp" or not item.has_text or item.box.y < frame_bottom
+                or item.box.y >= min(minimum_bottom, 0.9 * slide_height)):
+            continue
+        props = item.element.find("p:nvSpPr/p:cNvPr", NS)
+        ph = item.element.find("p:nvSpPr/p:nvPr/p:ph", NS)
+        if (props is None or props.get("hidden", "").lower() in {"true", "1", "on"}
+                or "footer" in props.get("name", "").casefold()
+                or (ph is not None and ph.get("type") in {"ftr", "dt", "sldNum"})):
+            continue
+        transform = item.element.find("p:spPr/a:xfrm", NS)
+        if transform is None or transform.get("rot", "0") != "0":
+            continue
+        left, right = _occupied_text_horizontal_band(item)
+        if left < table_object.box.x or right > table_object.box.right:
+            continue
+        top, bottom = _occupied_text_vertical_band(item)
+        if min(minimum_bottom, bottom) - top >= 4 * EMU_PER_POINT:
+            findings.append({
+                "kind": "native_table_body_text_collision",
+                "slide": slide_number, "table_id": table_object.object_id,
+                "text_id": item.object_id,
+                "declared_bottom_in": round(frame_bottom / EMU_PER_INCH, 4),
+                "single_line_floor_in": round(minimum_bottom / EMU_PER_INCH, 4),
+                "text_top_in": round(top / EMU_PER_INCH, 4),
+            })
+    return findings
+
+
+def _header_word_findings(
+    slide: int, frame: SlideObject, rows: list[ET.Element], columns: list[float]
+) -> list[dict[str, Any]]:
+    """Catch a single header word wider than its editable cell after padding."""
+    if not rows or not math.isclose(sum(columns), frame.box.width, abs_tol=EMU_PER_POINT / 4):
+        return []
+    cells = rows[0].findall("a:tc", NS)
+    if len(cells) != len(columns) or any(cell.attrib for cell in cells):
+        return []  # Merges can change the relationship between grid widths and cells.
+    findings = []
+    for col, (cell, width) in enumerate(zip(cells, columns), 1):
+        body = cell.find("a:txBody/a:bodyPr", NS)
+        padding = cell.find("a:tcPr", NS)
+        paras = cell.findall("a:txBody/a:p", NS)
+        if (body is None or padding is None or len(paras) != 1
+                or set(body.attrib) - {"lIns", "rIns", "tIns", "bIns", "anchor", "wrap"}
+                or body.get("wrap") == "none" or any(_local(n) != "noAutofit" for n in body)
+                or padding.get("vert", "horz") != "horz"
+                or cell.findall("a:txBody/a:lstStyle/*", NS)):
+            continue
+        para = paras[0]
+        runs = para.findall("a:r", NS)
+        ppr = para.find("a:pPr", NS)
+        if (len(runs) != 1 or any(_local(n) not in {"r", "pPr", "endParaRPr"} for n in para)
+                or (ppr is not None and (len(ppr) or set(ppr.attrib) - {"algn"}))):
+            continue
+        text = runs[0].findtext("a:t", "", NS)
+        style = runs[0].find("a:rPr", NS)
+        if (not re.fullmatch(r"[A-Za-z]+", text) or style is None
+                or not style.get("sz") or style.get("b") not in {"1", "true"}
+                or set(style.attrib) - {"sz", "b", "lang", "dirty"}):
+            continue
+        latin = style.find("a:latin", NS)
+        if latin is None:
+            continue
+        required = _minimum_bold_latin_width(text, latin.get("typeface", ""), float(style.get("sz")) / 100)
+        available = (width - sum(float(padding.get(key, 91440)) for key in ("marL", "marR"))) / EMU_PER_POINT
+        if required is not None and required > available + 0.25:
+            findings.append({"kind": "table_header_word_exceeds_cell_width", "slide": slide,
+                             "object_id": frame.object_id, "row": 1, "column": col,
+                             "minimum_width_pt": round(required, 2), "available_width_pt": round(available, 2)})
+    return findings
+
+
 def _table_findings(
     slide_number: int, objects: list[SlideObject], slide_height: float
 ) -> list[dict[str, Any]]:
@@ -1108,10 +1186,14 @@ def _table_findings(
         columns = [
             float(column.get("w", "0")) for column in table.findall("a:tblGrid/a:gridCol", NS)
         ]
+        findings.extend(_header_word_findings(slide_number, table_object, rows, columns))
         declared_bottom = table_object.box.y + sum(float(row.get("h", "0")) for row in rows)
         estimated_bottom = table_object.box.y + sum(
             _effective_row_height(row, columns) for row in rows
         )
+        findings.extend(_table_body_collisions(
+            slide_number, table_object, rows, declared_bottom, objects, slide_height
+        ))
         lower_furniture = [
             item
             for item in objects
@@ -1173,6 +1255,206 @@ def _slide_parts(package: zipfile.ZipFile, presentation: ET.Element) -> list[str
             part = posixpath.normpath(posixpath.join("ppt", target))
         result.append(part)
     return result
+
+
+def _speaker_notes_findings(package: zipfile.ZipFile, part: str, number: int) -> list[dict]:
+    """Report corrupt saved notes by location without logging the notes themselves."""
+    from native_quantitative_chart_gate import _relationships, _safe_xml
+
+    findings = []
+    for rel in _relationships(package, part).values():
+        if rel["mode"] != "Internal" or rel["type"] != NS["r"] + "/notesSlide":
+            continue
+        notes = _safe_xml(package, rel["target"])
+        # Imported notes pages can include text boxes or inherit a placeholder type.
+        for shape in notes.findall(".//p:sp", NS):
+            for index, paragraph in enumerate(shape.findall("p:txBody/a:p", NS), start=1):
+                text = "".join(node.text or "" for node in paragraph.findall(".//a:t", NS))
+                if "[object Object]" in text:
+                    findings.append({"kind": "speaker_notes_object_placeholder",
+                                     "slide": number, "paragraph": index})
+    return findings
+
+
+def _layout_placeholders(package: zipfile.ZipFile, part: str) -> tuple[str, dict[str, ET.Element]]:
+    from native_quantitative_chart_gate import _relationships, _safe_xml
+
+    layout_shapes = {}
+    for rel in _relationships(package, part).values():
+        if rel["mode"] == "Internal" and rel["type"] == NS["r"] + "/slideLayout":
+            layout = _safe_xml(package, rel["target"])
+            for shape in layout.findall("p:cSld/p:spTree/p:sp", NS):
+                ph = shape.find("p:nvSpPr/p:nvPr/p:ph", NS)
+                if ph is not None:
+                    layout_shapes[ph.get("idx", "0")] = shape
+            return layout.get("type", "cust"), layout_shapes
+    return "", {}
+
+
+def _source_footnote_style(
+    package: zipfile.ZipFile, part: str, slide: ET.Element, height: float
+) -> tuple[float | None, int | None]:
+    """Use a visible source line, including size and position inherited from its layout."""
+    _, layout_shapes = _layout_placeholders(package, part)
+    sources = []
+    for shape in slide.findall("p:cSld/p:spTree/p:sp", NS):
+        props = shape.find("p:nvSpPr/p:cNvPr", NS)
+        if props is None or props.get("hidden") in {"1", "true", "on"}:
+            continue
+        text = "".join(t.text or "" for t in shape.findall("p:txBody/a:p/a:r/a:t", NS)).strip()
+        if not text or not (re.match(r"^sources?\s*:", text, re.I)
+                            or props.get("name", "").casefold() in {"source", "sources", "source credit", "source footnote"}):
+            continue
+        placeholder = shape.find("p:nvSpPr/p:nvPr/p:ph", NS)
+        inherited = layout_shapes.get(placeholder.get("idx", "0")) if placeholder is not None else None
+        box = _box(shape) or (_box(inherited) if inherited is not None else None)
+        if box is None or box.y < height * (1 - FOOTER_REGION) or box.bottom > height:
+            continue
+        # A run or paragraph can override its layout default. Mixed or
+        # unresolved source sizes require a rendered comparison.
+        sizes = set()
+        for paragraph in shape.findall("p:txBody/a:p", NS):
+            ppr = paragraph.find("a:pPr", NS)
+            level = 1 + int(ppr.get("lvl", "0") if ppr is not None else "0")
+            defaults = [paragraph.find("a:pPr/a:defRPr", NS)]
+            for owner in (shape, inherited):
+                if owner is None:
+                    continue
+                if owner is inherited:
+                    defaults.append(owner.find("p:txBody/a:p/a:pPr/a:defRPr", NS))
+                defaults.extend([
+                    owner.find(f"p:txBody/a:lstStyle/a:lvl{level}pPr/a:defRPr", NS),
+                    owner.find("p:txBody/a:lstStyle/a:defPPr/a:defRPr", NS),
+                ])
+            for run in paragraph.findall("a:r", NS):
+                if run.findtext("a:t", "", NS).strip():
+                    props = [run.find("a:rPr", NS), *defaults]
+                    sizes.add(next((int(p.get("sz")) for p in props if p is not None and p.get("sz")), None))
+        sources.append((box.y, next(iter(sizes)) if len(sizes) == 1 else None))
+    return sources[0] if len(sources) == 1 else (None, None)
+
+
+def _visible_issue_run(properties: list[ET.Element], footnote_size: int | None, box_height: float) -> bool:
+    """Compare encoded type with the source line and require opaque red text that fits."""
+    size = int(next((p.get("sz") for p in properties if p.get("sz")), "0"))
+    if size <= 0 or size * EMU_PER_POINT / 100 > box_height:
+        return False
+    if footnote_size is not None:
+        if size != footnote_size:
+            return False
+    elif size < 800:
+        # With no identifiable footnote style, reject tiny text rather than
+        # treating it as a verified exception. Check legibility in the render.
+        return False
+    fill = next((
+        child for props in properties for child in props
+        if _local(child) in {"noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"}
+    ), None)
+    if fill is None or _local(fill) != "solidFill":
+        return False
+    color = fill.find("a:srgbClr", NS)
+    if color is None or not re.fullmatch(r"[0-9a-fA-F]{6}", color.get("val", "")):
+        return False
+    # Unknown tint, opacity and theme transformations cannot prove a visible red.
+    if any(_local(c) != "alpha" or c.get("val") != "100000" for c in color):
+        return False
+    red, green, blue = bytes.fromhex(color.attrib["val"])
+    return red >= 128 and max(green, blue) <= red * 0.60 and abs(green - blue) <= red * 0.22
+
+
+def _has_data_issue_marker(objects: list[SlideObject], width: float, height: float,
+                           source_y: float | None, footnote_size: int | None) -> bool:
+    for item in objects:
+        if item.kind != "sp" or not item.has_text:
+            continue
+        shape = item.element
+        props = shape.find("p:nvSpPr/p:cNvPr", NS)
+        ph = shape.find("p:nvSpPr/p:nvPr/p:ph", NS)
+        if props is not None and props.get("hidden") in {"1", "true", "on"}:
+            continue
+        if ph is not None and ph.get("type") in {"title", "ctrTitle", "subTitle", "ftr", "dt", "sldNum", "hdr"}:
+            continue
+        box = item.box
+        if not (0 <= box.x < box.right <= width and 0 <= box.y < box.bottom <= height):
+            continue
+        if source_y is not None and not height * (1 - FOOTER_REGION) <= box.bottom <= source_y:
+            continue
+        if source_y is None and footnote_size is None and box.y >= height * 0.90:
+            continue
+        fragments = []
+        for para in shape.findall("p:txBody/a:p", NS):
+            ppr = para.find("a:pPr", NS)
+            level = 1 + int(ppr.get("lvl", "0") if ppr is not None else "0")
+            defaults = [
+                para.find("a:pPr/a:defRPr", NS),
+                shape.find(f"p:txBody/a:lstStyle/a:lvl{level}pPr/a:defRPr", NS),
+                shape.find("p:txBody/a:lstStyle/a:defPPr/a:defRPr", NS),
+            ]
+            fragments.append(" ")
+            for run in para:
+                if _local(run) == "br":
+                    fragments.append(" ")
+                elif _local(run) == "fld":
+                    fragments.append("\0")
+                elif _local(run) == "r":
+                    value = run.findtext("a:t", "", NS)
+                    inherited = [p for p in [run.find("a:rPr", NS), *defaults] if p is not None]
+                    fragments.append(value if not value.strip() or _visible_issue_run(inherited, footnote_size, box.height) else "\0")
+        # A dedicated marker can span several runs. It cannot be appended to a
+        # subtitle or buried in other prose. The reviewer judges its meaning.
+        marker = re.fullmatch(r"\[([^\[\]\x00]+)\]", "".join(fragments).strip())
+        if marker and len(re.findall(r"[^\W\d_]+", marker.group(1))) >= 2:
+            return True
+    return False
+
+
+def _has_required_native_table(root: ET.Element, width: int, height: int) -> bool:
+    """Screen out definite failures. Only a render can confirm cell visibility."""
+    from native_table_arithmetic_gate import _visible_tables
+
+    tree = root.find("p:cSld/p:spTree", NS)
+    if tree is None:
+        return False
+    # Use the arithmetic check's visibility rules, including hidden ancestor groups.
+    visible = set(_visible_tables(tree))
+    for frame in tree.iterfind(".//p:graphicFrame", NS):
+        data = frame.find("a:graphic/a:graphicData", NS)
+        if data is None or data.get("uri") != "http://schemas.openxmlformats.org/drawingml/2006/table":
+            continue
+        table = data.find("a:tbl", NS)
+        if table is None or table not in visible or table.find("a:tr/a:tc", NS) is None:
+            continue
+        # Group-local coordinates cannot be compared directly with the slide.
+        if frame in tree:
+            box = _box(frame)
+            if box is not None and (
+                box.right <= 0 or box.bottom <= 0 or box.x >= width or box.y >= height
+            ):
+                continue
+        return True
+    return False
+
+
+def _cover_exhibits(root: ET.Element) -> dict[str, int]:
+    """Inspect native graphic frames, including frames nested in groups."""
+    frames = root.findall(".//p:graphicFrame/a:graphic/a:graphicData", NS)
+    return {
+        "table": sum(frame.find("a:tbl", NS) is not None for frame in frames),
+        "chart": sum(frame.find("c:chart", NS) is not None or frame.find("cx:chart", NS) is not None
+                     for frame in frames),
+    }
+
+
+def _source_cover(path: Path, candidate: str | Path) -> tuple[int, dict[str, int]]:
+    from native_quantitative_chart_gate import MAX_PACKAGE_BYTES, _safe_xml, logical_presentation_slides
+
+    if (not path.is_absolute() or path.is_symlink() or not path.is_file()
+            or path.suffix.lower() != ".pptx" or path.samefile(candidate)
+            or not 0 < path.stat().st_size <= MAX_PACKAGE_BYTES):
+        raise ValueError("Cover exhibit source must be the separate original or required template PPTX")
+    with zipfile.ZipFile(path) as supplied:
+        slides = logical_presentation_slides(supplied)
+        return len(slides), _cover_exhibits(_safe_xml(supplied, slides[1]))
 
 
 def _presentation_policy_findings(
@@ -1239,12 +1521,16 @@ def _presentation_policy_findings(
             }
         )
 
+    maximum_count = policy.get("max_slide_count")
+    if maximum_count is not None and len(parts) > maximum_count:
+        findings.append({"kind": "maximum_slide_count_exceeded", "maximum": maximum_count, "actual": len(parts)})
+
     required_table_slides = policy.get("require_native_table_slides", [])
     if any(number < 1 or number > len(parts) for number in required_table_slides):
         raise ValueError("required native table slide numbers must identify actual slides")
     for number in sorted(set(required_table_slides)):
         required_slide = ET.fromstring(package.read(parts[number - 1]))
-        if required_slide.find(".//a:tbl", NS) is None:
+        if not _has_required_native_table(required_slide, width, height):
             findings.append(
                 {
                     "kind": "required_native_table_missing",
@@ -1255,6 +1541,9 @@ def _presentation_policy_findings(
     editorial_slides = policy.get("require_editorial_slides", [])
     if any(number < 1 or number > len(parts) for number in editorial_slides):
         raise ValueError("required editorial slide numbers must identify actual slides")
+    issue_slides = policy.get("require_data_issue_slides", [])
+    if any(number < 1 or number > len(parts) for number in issue_slides):
+        raise ValueError("required data issue slide numbers must identify actual slides")
     approved_bullet_slides = policy.get("approved_bullet_slides", [])
     if any(number < 1 or number > len(parts) for number in approved_bullet_slides):
         raise ValueError("approved bullet slide numbers must identify actual slides")
@@ -1263,9 +1552,26 @@ def _presentation_policy_findings(
         raise ValueError("approved heading slide numbers must identify actual slides")
 
     role = policy.get("cover_role", "none")
-    if role not in {"cover", "explicit_hybrid"} or not parts:
+    if role == "auto" and len(parts) < 3:
+        return findings
+    if role not in {"auto", "cover", "explicit_hybrid", "preserve"} or not parts:
         return findings
     root = ET.fromstring(package.read(parts[0]))
+    exhibits = _cover_exhibits(root)
+    source = policy.get("cover_exhibit_source")
+    if role == "preserve" and source is None:
+        raise ValueError("Preserving an existing cover requires its original presentation")
+    original = None
+    if source:
+        source_count, original = _source_cover(Path(source), package.filename)
+        if role == "preserve" and expected_count is None and len(parts) != source_count:
+            findings.append({"kind": "original_slide_count_changed", "expected": source_count, "actual": len(parts)})
+    for kind, count in exhibits.items():
+        allowed = role == "preserve" or (role == "explicit_hybrid" and policy.get(f"allow_cover_{kind}"))
+        if count and (not allowed or (original is not None and count > original[kind])):
+            findings.append({"kind": f"unapproved_cover_{kind}", "slide": 1, "count": count})
+    if role in {"auto", "preserve"}:
+        return findings
     word_count = sum(
         len(
             re.findall(
@@ -1288,70 +1594,7 @@ def _presentation_policy_findings(
                 "word_limit": limit,
             }
         )
-    if not policy.get("allow_cover_table") and root.find(".//a:tbl", NS) is not None:
-        findings.append({"kind": "unapproved_cover_table", "slide": 1})
-    if not policy.get("allow_cover_chart") and root.find(".//c:chart", NS) is not None:
-        findings.append({"kind": "unapproved_cover_chart", "slide": 1})
     return findings
-
-
-def _uniform_presentation_font_findings(
-    package: zipfile.ZipFile, parts: list[str]
-) -> list[dict[str, Any]]:
-    """Compare only typefaces actually declared in audience-facing content."""
-
-    theme_families: dict[str, str] = {}
-    theme_parts = sorted(
-        name
-        for name in package.namelist()
-        if name.startswith("ppt/theme/theme") and name.endswith(".xml")
-    )
-    if len(theme_parts) == 1:
-        theme = ET.fromstring(package.read(theme_parts[0]))
-        for alias, path in (
-            ("+mj-lt", ".//a:majorFont/a:latin"),
-            ("+mn-lt", ".//a:minorFont/a:latin"),
-        ):
-            element = theme.find(path, NS)
-            if element is not None and element.get("typeface", "").strip():
-                theme_families[alias] = element.get("typeface", "").strip()
-
-    observed: dict[str, str] = {}
-    audience_parts = [
-        *parts,
-        *sorted(
-            name
-            for name in package.namelist()
-            if name.startswith("ppt/")
-            and "/charts/" in name
-            and name.endswith(".xml")
-            and "/_rels/" not in name
-        ),
-    ]
-    for part in audience_parts:
-        root = ET.fromstring(package.read(part))
-        for element in root.findall(".//a:latin", NS):
-            family = element.get("typeface", "").strip()
-            if not family:
-                continue
-            if family.startswith("+"):
-                family = theme_families.get(family, "")
-                if not family:
-                    continue
-            normalized = re.sub(r"[\s_-]+", " ", family).strip().casefold()
-            if normalized == "arialmt":
-                normalized = "arial"
-            observed.setdefault(normalized, family)
-
-    if len(observed) <= 1:
-        return []
-    return [
-        {
-            "kind": "inconsistent_presentation_font_family",
-            "font_family_count": len(observed),
-            "font_families": sorted(observed.values(), key=str.casefold),
-        }
-    ]
 
 
 def _font_key(family: str) -> str:
@@ -1383,7 +1626,7 @@ def _text_scripts(text: str) -> set[str]:
             scripts.add("ea")
         elif 0x0590 <= code <= 0x109F or 0xFB1D <= code <= 0xFEFF:
             scripts.add("cs")
-        elif code >= 0x1F000 or (code > 0x7F and unicodedata.category(character) == "So"):
+        elif code >= 0x1F000 or unicodedata.category(character) in {"So", "Co"}:
             scripts.add("symbol")
         elif unicodedata.category(character)[0] in {"L", "N"} or code < 0x80:
             scripts.add("latin")
@@ -1391,7 +1634,7 @@ def _text_scripts(text: str) -> set[str]:
 
 
 def inspect_presentation_font_policy(
-    package: zipfile.ZipFile, parts: list[str], policy: dict[str, Any]
+    package: zipfile.ZipFile, parts: list[str], policy: dict[str, Any], *, size_uses=None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Check used editable text, resolving its own slide/layout/master theme.
 
@@ -1400,14 +1643,19 @@ def inspect_presentation_font_policy(
     """
     from native_quantitative_chart_gate import _relationships, _safe_xml
 
+    from chart_workbook_fonts import used_chart_workbook_fonts
+
     inventory_only = policy.get("font_inventory_only") is True
+    uniform = bool(policy.get("require_uniform_font_family")) and not (
+        policy.get("required_default_font_family") or policy.get("approved_font_families")
+    )
     required = policy.get("required_default_font_family")
     approved = policy.get("approved_font_families", [])
     if required and approved:
         raise ValueError("Default and source font policies cannot be mixed")
     families = [required] if required else approved
     if (
-        (not families and not inventory_only)
+        (not families and not inventory_only and not uniform)
         or len(families) > 16
         or any(
             not isinstance(name, str)
@@ -1494,7 +1742,27 @@ def inspect_presentation_font_policy(
 
     findings: list[dict[str, Any]] = []
     observed: dict[str, int] = {}
+    primary: dict[str, str] = {}
+    workbook_reports = {}
     checked = 0
+
+    def record(effective, script, slide_number, object_id, count=1):
+        nonlocal checked
+        checked += count
+        if effective:
+            observed[effective] = observed.get(effective, 0) + count
+        key = _font_key(effective) if effective else None
+        # Glyph-only artwork cannot license a second family for ordinary text.
+        fallback = script == "symbol" or (script != "latin" and key == script_fonts.get(script))
+        if key and not fallback:
+            primary.setdefault(key, effective)
+        if not key or not (uniform or inventory_only or fallback or key in allowed):
+            findings.append({
+                "kind": "unapproved_presentation_font" if key else "unresolved_presentation_font",
+                "slide": slide_number, "object_id": object_id, "script": script,
+                "font_family": effective,
+            })
+
     for slide_number, slide_part in enumerate(parts, 1):
         slide = root(slide_part)
         layout_part = related(slide_part, "slideLayout")
@@ -1507,21 +1775,23 @@ def inspect_presentation_font_policy(
         master = root(master_part) if master_part else None
         presentation = root("ppt/presentation.xml")
 
+        effective_theme = theme
+
         def resolve(
-            family: str | None, script: str, language: str = "", *, theme: ET.Element | None = theme
+            family: str | None, script: str, language: str = ""
         ) -> str | None:
             if family and not family.startswith("+"):
                 return family
             if family and not re.fullmatch(r"\+m[jn]-(lt|ea|cs)", family):
                 return None
-            if theme is None:
+            if effective_theme is None:
                 return None
             role = "majorFont" if family and family.startswith("+mj") else "minorFont"
             tag = {"lt": "latin", "ea": "ea", "cs": "cs"}.get(
                 family.rsplit("-", 1)[-1] if family else "",
                 {"latin": "latin", "ea": "ea", "cs": "cs", "symbol": "latin"}[script],
             )
-            scheme = theme.find(f".//a:fontScheme/a:{role}", NS)
+            scheme = effective_theme.find(f".//a:fontScheme/a:{role}", NS)
             element = scheme.find(f"a:{tag}", NS) if scheme is not None else None
             if element is not None and element.get("typeface", "").strip():
                 return element.get("typeface", "").strip()
@@ -1590,9 +1860,13 @@ def inspect_presentation_font_policy(
             *,
             slide_number: int = slide_number,
         ) -> None:
-            nonlocal checked
+            if size_uses is not None:
+                size = next((int(item.get("sz")) for item in properties
+                             if item is not None and item.get("sz") is not None), None)
+                if size is not None and size % 50:
+                    key = (slide_number, size_slot, object_id, size)
+                    size_uses[key] = size_uses.get(key, 0) + 1
             for script in sorted(scripts):
-                checked += 1
                 family = next(
                     (name for item in properties if (name := font_element(item, script))), None
                 )
@@ -1614,25 +1888,7 @@ def inspect_presentation_font_policy(
                     "",
                 )
                 effective = resolve(family, script, language)
-                if effective:
-                    observed[effective] = observed.get(effective, 0) + 1
-                valid = bool(effective) and (
-                    inventory_only
-                    or _font_key(effective) in allowed
-                    or (script != "latin" and _font_key(effective) == script_fonts.get(script))
-                )
-                if not valid:
-                    findings.append(
-                        {
-                            "kind": "unapproved_presentation_font"
-                            if effective
-                            else "unresolved_presentation_font",
-                            "slide": slide_number,
-                            "object_id": object_id,
-                            "script": script,
-                            "font_family": effective,
-                        }
-                    )
+                record(effective, script, slide_number, object_id)
 
         def paragraphs(
             body: ET.Element,
@@ -1712,7 +1968,29 @@ def inspect_presentation_font_policy(
             if shape.tag in {f"{{{NS['p']}}}sp", f"{{{NS['p']}}}cxnSp"}
             and (part == slide_part or shape.find("p:nvSpPr/p:nvPr/p:ph", NS) is None)
         ]
+        # Source matches are limited to the same editable object/placeholder and location.
+        # Keep identifiers local; do not emit source text or shape names in reports.
+        def slot(shape):
+            metadata = next((e for e in shape if _local(e).startswith("nv")), None)
+            props = metadata.find("p:cNvPr", NS) if metadata is not None else None
+            ph = metadata.find("p:nvPr/p:ph", NS) if metadata is not None else None
+            transform = shape.find("p:spPr/a:xfrm", NS)
+            if transform is None:
+                transform = shape.find("p:xfrm", NS)
+            return (_local(shape), props.get("name", "") if props is not None else "",
+                    tuple(sorted(ph.attrib.items())) if ph is not None else (),
+                    tuple((_local(e), tuple(sorted(e.attrib.items()))) for e in transform)
+                    if transform is not None else ())
+
+        frames = {}
+        if size_uses is not None:
+            for part in displayed_parts:
+                for frame in visible_elements(part):
+                    if frame.tag == f"{{{NS['p']}}}graphicFrame":
+                        for element in frame.findall(".//a:tbl", NS) + frame.findall(".//c:chart", NS):
+                            frames[element] = slot(frame)
         for shape in visible_shapes:
+            size_slot = slot(shape) if size_uses is not None else ()
             body = shape.find("p:txBody", NS)
             if body is None:
                 continue
@@ -1740,15 +2018,59 @@ def inspect_presentation_font_policy(
                         raise ValueError("Ambiguous placeholder font inheritance")
                     inherited.extend(matches)
             paragraphs(body, shape, inherited, _object_id(shape))
-        table_bodies = [
-            body
-            for part in displayed_parts
-            for element in visible_elements(part)
-            if element.tag == f"{{{NS['a']}}}tc"
-            and (body := element.find("a:txBody", NS)) is not None
+        tables = [
+            element for part in displayed_parts for element in visible_elements(part)
+            if element.tag == f"{{{NS['a']}}}tbl"
         ]
-        for cell_number, body in enumerate(table_bodies, 1):
-            paragraphs(body, None, [], f"table-cell-{cell_number}")
+        for table_no, table in enumerate(tables, 1):
+            size_slot = frames.get(table, ())
+            properties = table.find("a:tblPr", NS)
+            style = table.find("a:tblPr/a:tableStyle", NS)
+            if style is None and (styles_part := related("ppt/presentation.xml", "tableStyles")):
+                catalog = root(styles_part)
+                style_id = table.findtext("a:tblPr/a:tableStyleId", namespaces=NS) or catalog.get("def")
+                style = next((item for item in catalog if item.get("styleId") == style_id), None)
+            enabled = set() if properties is None else {
+                flag for flag, value in properties.attrib.items() if value in {"1", "true"}
+            }
+            rows = table.findall("a:tr", NS)
+            for row_no, row in enumerate(rows):
+                cells = row.findall("a:tc", NS)
+                for col_no, cell in enumerate(cells):
+                    body = cell.find("a:txBody", NS)
+                    if body is None:
+                        continue
+                    regions = ["wholeTbl"]
+                    for flag, index, first, direction in [
+                        ("bandRow", row_no, "firstRow", "H"), ("bandCol", col_no, "firstCol", "V"),
+                    ]:
+                        if flag in enabled:
+                            band = (index - int(first in enabled)) % 2 + 1
+                            regions.append(f"band{band}{direction}")
+                    for name, on_edge in [("lastCol", col_no == len(cells)-1), ("firstCol", col_no == 0),
+                                          ("lastRow", row_no == len(rows)-1), ("firstRow", row_no == 0)]:
+                        if on_edge and name in enabled:
+                            regions.append(name)
+                    for vert, prefix in [("firstRow", "n"), ("lastRow", "s")]:
+                        for horiz, suffix in [("firstCol", "w"), ("lastCol", "e")]:
+                            if vert in regions and horiz in regions:
+                                regions.append(prefix + suffix + "Cell")
+                    defaults = []
+                    for region in reversed(regions):
+                        tx = style.find(f"a:{region}/a:tcTxStyle", NS) if style is not None else None
+                        if tx is None:
+                            continue
+                        defaults.append(tx.find("a:font", NS))
+                        ref = tx.find("a:fontRef", NS)
+                        if ref is not None and ref.get("idx") in {"major", "minor"}:
+                            # Convert a regional style reference to normal per-script inheritance.
+                            role = "j" if ref.get("idx") == "major" else "n"
+                            inherited_font = ET.Element("properties")
+                            for script, suffix in [("latin", "lt"), ("ea", "ea"), ("cs", "cs")]:
+                                ET.SubElement(inherited_font, f"{{{NS['a']}}}{script}",
+                                              typeface=f"+m{role}-{suffix}")
+                            defaults.append(inherited_font)
+                    paragraphs(body, None, [], f"table-{table_no}/r{row_no+1}c{col_no+1}", defaults)
         chart_references = [
             (part, element)
             for part in displayed_parts
@@ -1756,6 +2078,7 @@ def inspect_presentation_font_policy(
             if element.tag == f"{{{NS['c']}}}chart"
         ]
         for owner_part, chart_reference in chart_references:
+            size_slot = frames.get(chart_reference, ())
             relation = rels(owner_part).get(chart_reference.get("{" + NS["r"] + "}id", ""))
             if (
                 not relation
@@ -1763,7 +2086,27 @@ def inspect_presentation_font_policy(
                 or not relation["type"].endswith("/chart")
             ):
                 raise ValueError("Missing or external chart font relationship")
-            chart = root(relation["target"])
+            chart_part = relation["target"]
+            chart = root(chart_part)
+            effective_theme = theme
+            for kind in ("themeOverride", "theme"):
+                override_part = related(chart_part, kind)
+                if override_part and root(override_part).find(".//a:fontScheme", NS) is not None:
+                    effective_theme = root(override_part)
+                    break
+            # The backup belongs to the chart only when c:externalData selects it.
+            # Source templates approve displayed families, never fonts from hidden Excel data.
+            for data in ([] if inventory_only else chart.findall("c:externalData", NS)):
+                backup = rels(chart_part).get(data.get("{" + NS["r"] + "}id", ""))
+                if not backup or backup["mode"] != "Internal" or not backup["type"].endswith("/package"):
+                    raise ValueError("Chart Edit Data worksheet lacks an internal workbook relationship")
+                workbook_part = backup["target"]
+                if workbook_part not in workbook_reports:
+                    uses = used_chart_workbook_fonts(package, workbook_part, _text_scripts)
+                    workbook_reports[workbook_part] = sum(use["count"] for use in uses.values())
+                    for (family, script), use in uses.items():
+                        record(family, script, slide_number, "chart-workbook/" + use["cell"], use["count"])
+
 
             def chart_defaults(style: ET.Element | None) -> list[ET.Element | None]:
                 if style is None:
@@ -1774,20 +2117,58 @@ def inspect_presentation_font_policy(
                     style.find("a:lstStyle/a:defPPr/a:defRPr", NS),
                 ]
 
-            global_defaults = chart_defaults(chart.find("c:txPr", NS))
-            for rich in chart.findall(".//c:rich", NS):
-                paragraphs(rich, None, [], "chart-rich-text", global_defaults)
-            label_styles = chart.findall(".//c:txPr", NS)
-            if not label_styles:
-                check([], {"latin"}, "chart-label-default")
-            for style in label_styles:
-                paragraphs(style, None, [], "chart-label-text", global_defaults)
-                check([*chart_defaults(style), *global_defaults], {"latin"}, "chart-label-style")
+            # A txPr node defines a style; it does not prove any label uses it.
+            # Follow the chart hierarchy so an axis with no local style inherits
+            # the chart font, and a deleted axis or unused chart default is ignored.
+            axes = {"catAx", "valAx", "serAx", "dateAx"}
+            labels = {"legend", "title", "dispUnitsLbl", "trendlineLbl", "dTable"}
+            label_flags = {"showVal", "showCatName", "showSerName", "showPercent", "showBubbleSize"}
 
+            def visible_chart_text(element, inherited, label_visibility):
+                kind = _local(element)
+                if kind in axes | {"legendEntry", "dLbl", "dLbls"}:
+                    deleted = element.find("c:delete", NS)
+                    if deleted is not None and deleted.get("val", "1") in {"1", "true"}:
+                        return
+                defaults = chart_defaults(element.find("c:txPr", NS)) + inherited
+                if kind in {"dLbls", "dLbl"}:
+                    label_visibility = label_visibility | {
+                        _local(flag): flag.get("val", "1") in {"1", "true"}
+                        for flag in element if _local(flag) in label_flags
+                    }
+                rich = element.find("c:tx/c:rich", NS)
+                if rich is not None:
+                    paragraphs(rich, None, [], "chart-rich-text", defaults)
+                else:
+                    ticks = element.find("c:tickLblPos", NS)
+                    axis_labels = kind in axes and (ticks is None or ticks.get("val") != "none")
+                    data_labels = kind in {"dLbls", "dLbl"} and (
+                        any(label_visibility.values()) or element.find("c:tx", NS) is not None
+                    )
+                    if axis_labels or data_labels or kind in labels:
+                        check(defaults, {"latin"}, "chart-" + kind)
+                for child in element:
+                    child_kind = _local(child)
+                    if child_kind in chart_text_containers or child_kind.endswith("Chart"):
+                        visible_chart_text(child, defaults, label_visibility)
+
+            chart_text_containers = axes | labels | {
+                "chart", "plotArea", "ser", "legendEntry", "dispUnits", "trendline", "dLbls", "dLbl",
+            }
+            visible_chart_text(chart, [], {})
+
+    if uniform and len(primary) > 1:
+        findings.append({
+            "kind": "inconsistent_presentation_font_family",
+            "font_family_count": len(primary),
+            "font_families": sorted(primary.values(), key=str.casefold),
+        })
     return findings, {
         "performed": True,
         "passed": not findings,
         "checked_text_script_count": checked,
+        "primary_font_families": sorted(primary.values(), key=str.casefold),
+        "chart_workbook_text_uses": workbook_reports,
         "observed_font_families": sorted(observed, key=str.casefold),
         "observed_font_use_counts": observed,
         "native_font_rendering_verified": False,
@@ -1807,7 +2188,7 @@ def inspect_reference_font_families(path: Path) -> dict[str, Any]:
             raise ValueError(
                 "Source typography has unresolved font inheritance; inspect it before declaring an exception"
             )
-        fonts = report["observed_font_families"]
+        fonts = report["primary_font_families"]
     elif path.suffix.lower() == ".pdf":
         from pypdf import PdfReader
 
@@ -2362,6 +2743,95 @@ def _content_prose_findings(
     ]
 
 
+def _detached_bullet_findings(
+    slide_number: int, objects: list[SlideObject]
+) -> list[dict[str, Any]]:
+    """Find repeated rows constructed from separate bullet and prose text boxes."""
+    markers, prose, short_headings = [], [], []
+    for item in objects:
+        if item.kind != "sp" or not item.has_text:
+            continue
+        props = item.element.find("p:nvSpPr/p:cNvPr", NS)
+        if props is None or props.get("hidden", "").lower() in {"1", "true"}:
+            continue
+        if "legend" in props.get("name", "").casefold():
+            continue
+        paragraphs = item.element.findall("p:txBody/a:p", NS)
+        if len(paragraphs) != 1:
+            continue
+        paragraph = paragraphs[0]
+        if any(paragraph.find(f"a:pPr/a:{tag}", NS) is not None
+               for tag in ("buChar", "buAutoNum", "buBlip")):
+            continue
+        text = "".join(t.text or "" for t in paragraph.findall(".//a:t", NS)).strip()
+        if text in {"•", "○"} and 0 < item.box.width <= 28 * EMU_PER_POINT:
+            geom = item.element.find("p:spPr/a:prstGeom", NS)
+            if geom is not None and geom.get("prst") != "rect":
+                continue
+            if any(item.element.find(f"p:spPr/a:{tag}", NS) is not None
+                   for tag in ("custGeom", "solidFill", "gradFill", "blipFill", "pattFill")):
+                continue
+            fill = paragraph.find("a:r/a:rPr/a:solidFill", NS)
+            if fill is None:
+                fill = item.element.find("p:txBody/a:lstStyle/a:defPPr/a:defRPr/a:solidFill", NS)
+            color = ET.tostring(fill) if fill is not None else None
+            markers.append((item, text, color))
+        elif item.box.width >= 108 * EMU_PER_POINT:
+            words = len(text.split())
+            if words >= 8 or (words >= 5 and text.endswith((".", "?", "!"))):
+                prose.append(item)
+            elif words:
+                styles = [run.find("a:rPr", NS) for run in paragraph.findall("a:r", NS)
+                          if run.findtext("a:t", "", NS).strip()]
+                if styles and all(style is not None and style.get("b") in {"true", "1"} for style in styles):
+                    short_headings.append(item)
+
+    tolerance = 2 * EMU_PER_POINT
+    # Short labels alone can be legends. Include a bold heading only when an
+    # independently positioned sentence sits immediately beneath the same edge.
+    headed_rows = [heading for heading in short_headings if any(
+        abs(body.box.x - heading.box.x) <= tolerance
+        and 0 <= body.box.y - heading.box.bottom <= 8 * EMU_PER_POINT for body in prose
+    )]
+    partners_by_row = prose + headed_rows
+    columns: list[list[tuple[SlideObject, SlideObject, str, bytes | None]]] = []
+    for marker, glyph, color in sorted(markers, key=lambda entry: entry[0].box.y):
+        # Require a unique adjacent frame with the same top and bottom.
+        partners = [
+            item for item in partners_by_row
+            if 0 <= item.box.x - marker.box.right <= 14 * EMU_PER_POINT
+            and abs(item.box.y - marker.box.y) <= tolerance
+            and abs(item.box.bottom - marker.box.bottom) <= tolerance
+        ]
+        if len(partners) != 1:
+            continue
+        partner = partners[0]
+        for column in columns:
+            first_marker, first_partner, _, _ = column[0]
+            if (abs(first_marker.box.x - marker.box.x) <= tolerance
+                    and abs(first_partner.box.x - partner.box.x) <= tolerance):
+                column.append((marker, partner, glyph, color))
+                break
+        else:
+            columns.append([(marker, partner, glyph, color)])
+
+    findings = []
+    for column in columns:
+        if len(column) < 3 or len({(glyph, color) for _, _, glyph, color in column}) != 1:
+            continue
+        if any(lower[0].box.y < upper[0].box.bottom - tolerance
+               for upper, lower in zip(column, column[1:])):
+            continue
+        findings.append({
+            "kind": "detached_bullet_text_boxes",
+            "slide": slide_number,
+            "marker_prose_pairs": [[marker.object_id, partner.object_id]
+                                   for marker, partner, _, _ in column],
+            "remedy": "Use native list paragraphs so each bullet moves with its text.",
+        })
+    return findings
+
+
 def _native_bullet_findings(
     slide_number: int,
     objects: list[SlideObject],
@@ -2441,6 +2911,95 @@ def _native_bullet_findings(
     return findings
 
 
+def _font_size_grid(path, policy, uses):
+    """Allow an inherited off-grid size only in a matching supplied source slot."""
+    preserved = set()
+    sources = set(filter(None, (policy.get("subtitle_rule_template"),
+                                policy.get("font_size_original"), policy.get("cover_exhibit_source"))))
+    if uses:
+        for source in sources:
+            source = Path(source)
+            if source.suffix.lower() != ".pptx" or source.samefile(path):
+                raise ValueError("Font size preservation requires a separate supplied PPTX")
+            original = {}
+            with zipfile.ZipFile(source) as package:
+                parts = _slide_parts(package, ET.fromstring(package.read("ppt/presentation.xml")))
+                inspect_presentation_font_policy(package, parts, {"font_inventory_only": True},
+                                                 size_uses=original)
+            # A required template slot may be reused on more than one slide. An
+            # unrelated edit preserves the formatting of the corresponding slide.
+            if policy.get("subtitle_rule_template") and source == Path(policy["subtitle_rule_template"]):
+                slots = {key[1:] for key in original}
+                preserved.update(key for key in uses if key[1:] in slots)
+            else:
+                preserved.update(uses.keys() & original.keys())
+    groups = {}
+    for (number, slot, object_id, size), count in uses.items():
+        if (number, slot, object_id, size) in preserved:
+            continue
+        finding = groups.setdefault((number, size), {"kind": "off_grid_font_size",
+            "slide": number, "size_pt": size / 100, "use_count": 0, "sample_object_ids": []})
+        finding["use_count"] += count
+        sample = finding["sample_object_ids"]
+        if len(sample) < 6 and object_id not in sample:
+            sample.append(object_id)
+    return list(groups.values()), {"passed": not groups, "increment_pt": 0.5,
+        "nonconforming_uses": sum(row["use_count"] for row in groups.values()),
+        "preserved_source_uses": sum(uses[key] for key in preserved)}
+
+
+# Match visible template prompts, not ordinary labels such as Date or Footer.
+# This follows the content-error / empty-slot-warning split in Google Slides'
+# runtime/output-issues.mjs without requiring another render or file read.
+_GENERIC_PLACEHOLDER_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\blorem ipsum\b",
+        r"\bclick to add (?:title|text|subtitle|media|image)\b",
+        r"^(?:sample|placeholder)\s+(?:title|text|copy|name|image|media)\s*$",
+        r"^(?:title|subtitle|name|text|body|speaker name|image|media|demo|chart|table)\s+goes\s+here\s*$",
+    )
+)
+_TEXT_PLACEHOLDER_TYPES = frozenset({"title", "ctrTitle", "subTitle", "body"})
+
+
+def _content_placeholder_findings(slide_number: int, root: ET.Element) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    # Paragraph text joins formatted runs. Tables and grouped shapes are included;
+    # speaker notes and template masters are not part of this rendered slide XML.
+    for paragraph_index, paragraph in enumerate(root.findall(".//a:p", NS)):
+        text = "".join(node.text or "" for node in paragraph.findall(".//a:t", NS)).strip()
+        if text and any(pattern.search(text) for pattern in _GENERIC_PLACEHOLDER_PATTERNS):
+            findings.append(
+                {
+                    "kind": "unresolved_placeholder_text",
+                    "slide": slide_number,
+                    "paragraph_index": paragraph_index,
+                }
+            )
+    for shape in root.findall(".//p:sp", NS):
+        placeholder = shape.find("p:nvSpPr/p:nvPr/p:ph", NS)
+        if placeholder is None or placeholder.get("type") not in _TEXT_PLACEHOLDER_TYPES:
+            continue
+        body = shape.find("p:txBody", NS)
+        # A field can acquire visible content from the target application.
+        if body is not None and (
+            body.find(".//a:fld", NS) is not None
+            or any((node.text or "").strip() for node in body.findall(".//a:t", NS))
+        ):
+            continue
+        identity = shape.find("p:nvSpPr/p:cNvPr", NS)
+        findings.append(
+            {
+                "kind": "empty_text_placeholder",
+                "slide": slide_number,
+                "object_id": identity.get("id") if identity is not None else None,
+                "placeholder_type": placeholder.get("type"),
+            }
+        )
+    return findings
+
+
 def inspect_presentation(
     path: str | Path, *, policy: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -2454,21 +3013,24 @@ def inspect_presentation(
         findings = (
             _presentation_policy_findings(package, presentation, parts, policy) if policy else []
         )
+        subtitle_rules = None
+        if policy and policy.get("check_subtitle_rules"):
+            from subtitle_rule_gate import inspect_subtitle_rules
+            rule_findings, subtitle_rules = inspect_subtitle_rules(package, path, parts, policy)
+            findings.extend(rule_findings)
         font_policy_report = None
         if policy and (
             policy.get("required_default_font_family") or policy.get("approved_font_families")
+            or policy.get("require_uniform_font_family")
         ):
+            size_uses = {}
             font_findings, font_policy_report = inspect_presentation_font_policy(
-                package, parts, policy
+                package, parts, policy, size_uses=size_uses
             )
             findings.extend(font_findings)
-        if (
-            policy
-            and policy.get("require_uniform_font_family")
-            and not policy.get("required_default_font_family")
-            and not policy.get("approved_font_families")
-        ):
-            findings.extend(_uniform_presentation_font_findings(package, parts))
+            size_findings, font_policy_report["size_grid"] = _font_size_grid(path, policy, size_uses)
+            findings.extend(size_findings)
+            font_policy_report["passed"] = not (font_findings or size_findings)
         if policy and policy.get("forbid_unapproved_decorative_icons"):
             findings.extend(_decorative_icon_findings(package, parts, width, height, policy))
         if policy and (
@@ -2477,18 +3039,45 @@ def inspect_presentation(
             or policy.get("require_logo_bottom_left")
         ):
             findings.extend(_approved_logo_findings(package, parts, width, height, policy))
+        footnotes = {}
+        if policy and policy.get("require_data_issue_slides"):
+            footnotes = {part: _source_footnote_style(package, part, ET.fromstring(package.read(part)), height)
+                         for part in parts}
+        deck_footnote_sizes = {size for _, size in footnotes.values() if size is not None}
+        deck_footnote_size = next(iter(deck_footnote_sizes)) if len(deck_footnote_sizes) == 1 else None
+        heading_counts: dict[int, int] = {}
+        connector_gaps = {}
+        uncompared_count = 0
+        examples = []
         for number, part in enumerate(parts, start=1):
             root = ET.fromstring(package.read(part))
+            findings.extend(_content_placeholder_findings(number, root))
             objects = _slide_objects(root)
-            findings.extend(_connector_findings(number, objects))
-            findings.extend(_text_overlap_findings(number, objects))
-            findings.extend(_repeated_wrapped_body_heading_overlap_findings(number, objects))
+            if gaps := _connector_gaps(objects):
+                if policy and policy.get("cover_role") == "preserve":
+                    connector_gaps[number] = gaps
+                else:
+                    ids = _uncompared_connectors(objects, gaps)
+                    uncompared_count += len(ids)
+                    examples.extend({"slide": number, "object_id": i} for i in ids[:3 - len(examples)])
+            findings.extend(_speaker_notes_findings(package, part, number))
             findings.extend(_text_overflow_findings(number, objects))
             findings.extend(_dense_bold_paragraph_findings(number, objects))
+            findings.extend(_detached_bullet_findings(number, objects))
             if policy:
+                if number in policy.get("require_data_issue_slides", []):
+                    source_y, source_size = footnotes[part]
+                    if not _has_data_issue_marker(objects, width, height, source_y, source_size or deck_footnote_size):
+                        findings.append({"kind": "required_visible_data_issue_marker_missing", "slide": number})
                 approved_heading_slides = policy.get("approved_heading_slides", [])
-                if policy.get("validate_heading_fit"):
-                    findings.extend(_heading_fit_findings(number, objects, width, height))
+                if policy.get("require_semantic_heading_punctuation") and number not in approved_heading_slides:
+                    headings = list(_semantic_heading_roles(root))
+                    heading_counts[number] = len(headings)
+                    findings.extend(
+                        {"kind": "semantic_heading_trailing_full_stop", "slide": number,
+                         "object_id": object_id, "heading_role": role}
+                        for object_id, role, content in headings if _sentence_period(content)
+                    )
                 if (
                     policy.get("validate_heading_punctuation")
                     and number not in approved_heading_slides
@@ -2524,10 +3113,30 @@ def inspect_presentation(
                     findings.extend(_content_prose_findings(number, objects, max_words))
             findings.extend(_slide_boundary_findings(number, objects, width, height))
             findings.extend(_table_findings(number, objects, height))
+            findings.extend(table_panel_review(
+                number, objects, width, height, NS, _effective_row_height,
+                arial_advances=(_ARIAL_ASCII_ADVANCES, _ARIAL_BOLD_ASCII_ADVANCES),
+                allow_full_width=bool((policy or {}).get("subtitle_rule_template")),
+            ))
+
+        if uncompared_count:
+            findings.append({
+                "kind": "connector_source_comparison_needed",
+                "connector_count": uncompared_count,
+                "examples": examples,
+                "message": (
+                    "Connectors with repeated creation IDs miss both bound shapes. These gaps may predate "
+                    "the edit. Compare with --cover-role preserve --cover-exhibit-source <absolute-original.pptx>."
+                ),
+            })
+
+        # Physical slide order alone cannot identify the source of an edit.
+        if connector_gaps and policy and "ppt/_rels/presentation.xml.rels" in package.namelist():
+            findings.extend(_new_connector_findings(policy["cover_exhibit_source"], presentation, connector_gaps))
 
     # Estimated text metrics and inferred object roles cannot establish a broken
     # layout. Background bleed, deliberate layering, and grouped objects need
-    # rendered review. Only independently declared, measurable requirements block.
+    # rendered review. Obvious template prompts and declared requirements block.
     def diagnostic(finding: dict[str, Any]) -> bool:
         return finding["kind"] in STYLE_REVIEW_KINDS or (
             finding["kind"] == "cover_prose_density_exceeded"
@@ -2538,6 +3147,7 @@ def inspect_presentation(
     findings = [finding for finding in findings if not diagnostic(finding)]
     return {
         "slide_count": len(parts),
+        "speaker_notes_slides_checked": len(parts),
         "slide_size_in": [
             round(width / EMU_PER_INCH, 4),
             round(height / EMU_PER_INCH, 4),
@@ -2546,13 +3156,16 @@ def inspect_presentation(
         "findings": findings,
         "warning_count": len(warnings),
         "warnings": warnings,
+        **({"semantic_headings_checked_by_slide": heading_counts}
+           if (policy or {}).get("require_semantic_heading_punctuation") else {}),
+        **({"subtitle_rules": subtitle_rules} if subtitle_rules is not None else {}),
         **({"font_policy": font_policy_report} if font_policy_report is not None else {}),
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Inspect PPTX connector layering and native table fit."
+        description="Inspect PPTX content, layout, and declared requirements."
     )
     parser.add_argument("pptx", type=Path, help="PowerPoint file to inspect")
     parser.add_argument(
@@ -2571,20 +3184,32 @@ def main(argv: list[str] | None = None) -> int:
         help="Approved template's exact physical slide dimensions as CX,CY",
     )
     parser.add_argument("--expected-slide-count", type=int)
+    parser.add_argument("--max-slide-count", type=int)
     parser.add_argument("--require-native-table-slide", action="append", type=int, default=[])
     parser.add_argument("--require-editorial-slide", action="append", type=int, default=[])
+    parser.add_argument(
+        "--require-data-issue-slide", action="append", type=int, default=[], metavar="N",
+        help="Require a separate editable red [issue description] above the source footnote of declared slide N. "
+             "Use solid explicit sRGB and the same point size as the source footnote when its size can be resolved.",
+    )
+    parser.add_argument("--check-subtitle-rules", action="store_true")
+    parser.add_argument("--subtitle-rule-template", type=Path)
+    parser.add_argument("--requested-subtitle-rule-slide", type=int, action="append", default=[])
     parser.add_argument("--require-uniform-font-family", action="store_true")
+    parser.add_argument("--font-size-original", type=Path)
     parser.add_argument("--required-default-font-family")
     parser.add_argument("--approved-font-family", action="append", default=[])
     parser.add_argument("--approved-script-font", action="append", default=[])
     parser.add_argument("--validate-bullet-geometry", action="store_true")
-    parser.add_argument("--validate-heading-fit", action="store_true")
     parser.add_argument("--validate-heading-punctuation", action="store_true")
+    parser.add_argument("--require-semantic-heading-punctuation", action="store_true",
+                        help="Block terminal sentence periods in explicit title, subtitle and heading roles")
     parser.add_argument("--approved-heading-slide", action="append", type=int, default=[])
     parser.add_argument("--approved-bullet-slide", action="append", type=int, default=[])
     parser.add_argument(
-        "--cover-role", choices=("none", "cover", "explicit_hybrid"), default="none"
+        "--cover-role", choices=("auto", "none", "cover", "explicit_hybrid", "preserve"), default="none"
     )
+    parser.add_argument("--cover-exhibit-source", type=Path)
     parser.add_argument("--cover-word-limit", type=int)
     parser.add_argument("--allow-cover-chart", action="store_true")
     parser.add_argument("--allow-cover-table", action="store_true")
@@ -2617,18 +3242,25 @@ def main(argv: list[str] | None = None) -> int:
         "expected_aspect": arguments.expected_aspect,
         "expected_slide_size_emu": arguments.expected_slide_size_emu,
         "expected_slide_count": arguments.expected_slide_count,
+        "max_slide_count": arguments.max_slide_count,
         "require_native_table_slides": arguments.require_native_table_slide,
         "require_editorial_slides": arguments.require_editorial_slide,
+        "require_data_issue_slides": arguments.require_data_issue_slide,
         "require_uniform_font_family": arguments.require_uniform_font_family,
+        "check_subtitle_rules": arguments.check_subtitle_rules,
+        "subtitle_rule_template": arguments.subtitle_rule_template,
+        "font_size_original": arguments.font_size_original,
+        "requested_subtitle_rule_slides": arguments.requested_subtitle_rule_slide,
         "required_default_font_family": arguments.required_default_font_family,
         "approved_font_families": arguments.approved_font_family,
         "approved_script_fonts": arguments.approved_script_font,
         "validate_bullet_geometry": arguments.validate_bullet_geometry,
-        "validate_heading_fit": arguments.validate_heading_fit,
         "validate_heading_punctuation": arguments.validate_heading_punctuation,
+        "require_semantic_heading_punctuation": arguments.require_semantic_heading_punctuation,
         "approved_heading_slides": arguments.approved_heading_slide,
         "approved_bullet_slides": arguments.approved_bullet_slide,
         "cover_role": arguments.cover_role,
+        "cover_exhibit_source": arguments.cover_exhibit_source,
         "cover_word_limit": arguments.cover_word_limit,
         "allow_cover_chart": arguments.allow_cover_chart,
         "allow_cover_table": arguments.allow_cover_table,

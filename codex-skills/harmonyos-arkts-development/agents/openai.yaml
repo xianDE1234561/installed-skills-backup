@@ -1,4 +1,4 @@
 interface:
-  display_name: "HarmonyOS ArkTS ¿ª·¢"
-  short_description: "¹¹½¨¡¢Éó²éºÍµ÷ÊÔ HarmonyOS ArkTS/ArkUI Ó¦ÓÃ"
-  default_prompt: "Ê¹ÓÃ HarmonyOS ArkTS ¿ª·¢¹æ·¶ÊµÏÖ»òÉó²éµ±Ç°ÈÎÎñ¡£"
+  display_name: "HarmonyOS ArkTS å¼€å‘"
+  short_description: "æ„å»ºã€å®¡æŸ¥å’Œè°ƒè¯• HarmonyOS ArkTS/ArkUI åº”ç”¨"
+  default_prompt: "ä½¿ç”¨ HarmonyOS ArkTS å¼€å‘è§„èŒƒå®ç°æˆ–å®¡æŸ¥å½“å‰ä»»åŠ¡ã€‚"

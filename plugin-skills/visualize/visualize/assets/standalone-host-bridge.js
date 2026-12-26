@@ -57,6 +57,90 @@
       apply(postHostMessage, hostPort, [{ type, ...payload }]);
     }
   };
+  // The preview shell owns image writes. Match the Page host's one trusted
+  // menu click, then pass only that PNG over a single-use reply port. Capture
+  // the browser methods before the authored fragment can replace them.
+  if (initialGlobals.copyCapability) {
+    // oxlint-disable-next-line typescript/unbound-method -- called with captured Reflect.apply
+    const path = Event.prototype.composedPath;
+    // oxlint-disable-next-line typescript/unbound-method -- called with captured Reflect.apply
+    const matches = Element.prototype.matches;
+    const label = getPrototypeGetter(Node.prototype, "textContent");
+    const phase = getPrototypeGetter(Event.prototype, "eventPhase");
+    const now = performance.now.bind(performance);
+    const send = parentWindow.postMessage.bind(parentWindow);
+    const Channel = MessageChannel;
+    let click;
+    globalThis.addEventListener(
+      "click",
+      (event) => {
+        if (!event.isTrusted) return;
+        click = undefined;
+        const nodes = apply(path, event, []);
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i];
+          if (
+            node instanceof Element &&
+            apply(matches, node, [
+              '[role="menu"]:popover-open > button[role="menuitem"][data-dashboard-action="copyImage"]:enabled:not([aria-disabled="true"])',
+            ]) &&
+            apply(label, node, []) === "Copy as image"
+          ) {
+            click = { event, used: false, expires: now() + 5000 };
+            return;
+          }
+        }
+      },
+      true,
+    );
+    globalThis.addEventListener(
+      "visualization-copy-image",
+      (event) => {
+        const current = click;
+        if (
+          !current ||
+          current.used ||
+          !current.event.isTrusted ||
+          !apply(phase, current.event, [])
+        )
+          return;
+        current.used = true;
+        const { port1, port2 } = new Channel();
+        const receipt = new Promise((resolve, reject) => {
+          const timer = globalThis.setTimeout(() => {
+            port1.close();
+            resolve(false);
+          }, 5500);
+          port1.onmessage = ({ data }) => {
+            globalThis.clearTimeout(timer);
+            port1.close();
+            if (data !== true && current !== click)
+              reject(new Error("Copy superseded"));
+            else resolve(data === true ? undefined : false);
+          };
+        });
+        // In WebKit only a window message sent during the click, before PNG
+        // encoding or a MessagePort hop, carries the browser's user gesture.
+        send(
+          {
+            type: "dashboard-copy-image",
+            capability: initialGlobals.copyCapability,
+          },
+          "*",
+          [port2],
+        );
+        event.detail.respondWith(receipt);
+        Promise.resolve(event.detail.png).then(
+          (png) =>
+            port1.postMessage(
+              current === click && now() <= current.expires ? png : null,
+            ),
+          () => port1.postMessage(null),
+        );
+      },
+      true,
+    );
+  }
   const openExternal = ({ href }) => {
     if (globalThis.navigator.userActivation?.isActive === true) {
       postToHost("open-external", { href });
@@ -149,11 +233,88 @@
       postToHost("widget-state-write", { id, state: serializedState });
     });
   };
+  const bindingElement = document.getElementById("codex-visualization-bindings");
+  const mockElement = document.getElementById("codex-connector-mocks");
+  const fileElement = document.getElementById("codex-preview-files");
+  const connectorGlobals = {};
+  if (bindingElement != null || mockElement != null || fileElement != null) {
+    const bindings = parse(bindingElement?.textContent ?? "{}");
+    bindingElement?.remove();
+    const values = new Map();
+    for (const [name, binding] of Object.entries(bindings)) {
+      if (binding.type === "json") values.set(name, structuredClone(binding.value));
+    }
+    const pending = [bindings];
+    while (pending.length) {
+      const object = pending.pop();
+      Object.freeze(object);
+      for (const child of Object.values(object)) {
+        if (child !== null && typeof child === "object") pending.push(child);
+      }
+    }
+    const updates = [];
+    if (mockElement != null) {
+      const mocks = Object.entries(parse(mockElement.textContent));
+      mockElement.remove();
+      for (const [name, value] of mocks) {
+        values.set(name, value);
+        updates.push({ name, revision: 1, state: "ready", value: { type: "json", value } });
+      }
+    }
+    if (fileElement != null) {
+      const files = parse(fileElement.textContent);
+      fileElement.remove();
+      const blobs = new Map();
+      const urls = [];
+      for (const [name, binding] of Object.entries(bindings)) {
+        if (binding.type !== "file" || !hasOwn(files, binding.path)) continue;
+        const file = files[binding.path];
+        let blob = blobs.get(binding.path);
+        if (blob == null) {
+          const bytes = Uint8Array.fromBase64?.(file.base64) ??
+            Uint8Array.from(atob(file.base64), (char) => char.charCodeAt(0));
+          blob = new Blob([bytes], { type: file.mimeType });
+          blobs.set(binding.path, blob);
+        }
+        const url = URL.createObjectURL(blob);
+        urls.push(url);
+        values.set(name, { name: file.name, blob, url });
+        updates.push({ name, revision: 1, state: "ready", value: { type: "file", ...file } });
+      }
+      globalThis.addEventListener("pagehide", (event) => {
+        // A persisted pagehide can restore this same document and its subscriptions.
+        if (event.persisted) return;
+        for (const url of urls) URL.revokeObjectURL(url);
+        urls.length = 0;
+      });
+    }
+    if (mockElement != null || fileElement != null) connectorGlobals.visualizationData = { updates };
+    connectorGlobals.visualization = {
+      get bindings() {
+        return bindings;
+      },
+      /** @param {string} name @param {(value: unknown) => void} callback */
+      onData(name, callback) {
+        if (typeof callback !== "function") {
+          throw new TypeError("onData requires a callback");
+        }
+        try {
+          callback(values.get(name));
+        } catch (error) {
+          // oxlint-disable-next-line no-console -- Keep authored callback failures local.
+          console.error("Live visualization data callback failed", error);
+        }
+        // A static preview delivers the current value once per subscription.
+        return () => {};
+      },
+    };
+  }
   const syncTheme = () => {
     const theme = mediaQuery.matches ? "dark" : "light";
     root.dataset.theme = theme;
     globalThis.openai = {
       ...globalThis.openai,
+      ...connectorGlobals,
       openExternal,
       sendFollowUpMessage,
       setWidgetState,

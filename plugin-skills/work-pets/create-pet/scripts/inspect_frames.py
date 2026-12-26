@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
+import sys
 from pathlib import Path
 from statistics import median
 
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from extract_strip_frames import load_native_alpha_image
 
 CELL_WIDTH = 192
 CELL_HEIGHT = 208
@@ -56,27 +59,6 @@ def edge_alpha_count(image: Image.Image, margin: int) -> int:
     return total
 
 
-def color_distance(left: tuple[int, int, int], right: tuple[int, int, int]) -> float:
-    return math.sqrt(sum((left[index] - right[index]) ** 2 for index in range(3)))
-
-
-def chroma_adjacent_count(
-    image: Image.Image,
-    chroma_key: tuple[int, int, int] | None,
-    threshold: float,
-) -> int:
-    if chroma_key is None:
-        return 0
-    rgba = image.convert("RGBA")
-    data = rgba.tobytes()
-    count = 0
-    for index in range(0, len(data), 4):
-        red, green, blue, alpha = data[index : index + 4]
-        if alpha > 16 and color_distance((red, green, blue), chroma_key) <= threshold:
-            count += 1
-    return count
-
-
 def frame_files(state_dir: Path) -> list[Path]:
     if not state_dir.is_dir():
         return []
@@ -88,6 +70,11 @@ def load_manifest(frames_root: Path) -> dict[str, dict[str, object]]:
     if not manifest_path.is_file():
         return {}
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("chroma_key") is not None or manifest.get("background_mode") == "chroma_key":
+        raise SystemExit(
+            f"{manifest_path} belongs to a legacy chroma-key run; create a fresh run "
+            "with genuinely transparent generated images"
+        )
     rows = manifest.get("rows", [])
     if not isinstance(rows, list):
         return {}
@@ -98,30 +85,11 @@ def load_manifest(frames_root: Path) -> dict[str, dict[str, object]]:
     }
 
 
-def load_chroma_key(frames_root: Path) -> tuple[int, int, int] | None:
-    manifest_path = frames_root / "frames-manifest.json"
-    if not manifest_path.is_file():
-        return None
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    chroma_key = manifest.get("chroma_key")
-    if not isinstance(chroma_key, dict):
-        return None
-    rgb = chroma_key.get("rgb")
-    if (
-        not isinstance(rgb, list)
-        or len(rgb) != 3
-        or not all(isinstance(value, int) for value in rgb)
-    ):
-        return None
-    return (rgb[0], rgb[1], rgb[2])
-
-
 def inspect_state(
     frames_root: Path,
     state: str,
     expected_count: int,
     manifest_rows: dict[str, dict[str, object]],
-    chroma_key: tuple[int, int, int] | None,
     args: argparse.Namespace,
 ) -> dict[str, object]:
     state_dir = frames_root / state
@@ -151,16 +119,10 @@ def inspect_state(
         )
 
     for index, frame_path in enumerate(files[:expected_count]):
-        with Image.open(frame_path) as opened:
-            frame = opened.convert("RGBA")
+        frame = load_native_alpha_image(frame_path)
         nontransparent = alpha_nonzero_count(frame)
         bbox = frame.getbbox()
         edge_pixels = edge_alpha_count(frame, args.edge_margin)
-        chroma_adjacent_pixels = chroma_adjacent_count(
-            frame,
-            chroma_key,
-            args.chroma_adjacent_threshold,
-        )
         info = {
             "index": index,
             "file": str(frame_path),
@@ -169,7 +131,6 @@ def inspect_state(
             "nontransparent_pixels": nontransparent,
             "bbox": list(bbox) if bbox else None,
             "edge_pixels": edge_pixels,
-            "chroma_adjacent_pixels": chroma_adjacent_pixels,
         }
         frames.append(info)
         areas.append(nontransparent)
@@ -186,11 +147,6 @@ def inspect_state(
             row_warnings.append(
                 f"{state} frame {index:02d} has {edge_pixels} non-transparent pixels near the cell edge"
             )
-        if chroma_adjacent_pixels > args.chroma_adjacent_pixel_threshold:
-            row_errors.append(
-                f"{state} frame {index:02d} has {chroma_adjacent_pixels} non-transparent pixels close to the chroma key"
-            )
-
     if areas:
         row_median = median(areas)
         for index, area in enumerate(areas[:expected_count]):
@@ -223,8 +179,6 @@ def main() -> None:
     parser.add_argument("--min-used-pixels", type=int, default=400)
     parser.add_argument("--edge-margin", type=int, default=2)
     parser.add_argument("--edge-pixel-threshold", type=int, default=24)
-    parser.add_argument("--chroma-adjacent-threshold", type=float, default=150.0)
-    parser.add_argument("--chroma-adjacent-pixel-threshold", type=int, default=800)
     parser.add_argument("--small-outlier-ratio", type=float, default=0.35)
     parser.add_argument("--large-outlier-ratio", type=float, default=2.75)
     parser.add_argument(
@@ -241,10 +195,9 @@ def main() -> None:
 
     frames_root = Path(args.frames_root).expanduser().resolve()
     manifest_rows = load_manifest(frames_root)
-    chroma_key = load_chroma_key(frames_root)
     states = parse_states(args.states)
     rows = [
-        inspect_state(frames_root, state, count, manifest_rows, chroma_key, args)
+        inspect_state(frames_root, state, count, manifest_rows, args)
         for state, count in ROW_FRAME_COUNTS.items()
         if state in states
     ]

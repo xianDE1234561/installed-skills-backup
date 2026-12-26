@@ -16,32 +16,25 @@ export const PREFERRED_PRESENTATION_FONTS = Object.freeze([
 const runtimeFontLibraries = await Promise.all([
   requireRuntimeModule("skia-canvas")
     .then(({ FontLibrary }) => ({ families: () => FontLibrary?.families }))
-    .catch((error) => ({ error })),
+    .catch(() => ({})),
   requireRuntimeModule("@napi-rs/canvas")
     .then(({ GlobalFonts }) => ({
       families: () => GlobalFonts?.families?.map((entry) => entry?.family),
     }))
-    .catch((error) => ({ error })),
+    .catch(() => ({})),
 ]);
 
 function runtimePresentationFonts() {
   const families = [];
-  const errors = [];
-  let discovered = false;
   for (const library of runtimeFontLibraries) {
     try {
       const inventory = library.families?.();
-      if (Array.isArray(inventory)) {
-        discovered = true;
-        families.push(...inventory);
-      } else if (library.error) errors.push(library.error);
-    } catch (error) { errors.push(error); }
+      if (Array.isArray(inventory)) families.push(...inventory);
+    } catch {
+      // The other registry may still expose the preferred fonts.
+    }
   }
-  if (discovered) return families;
-  throw new Error(
-    "Cannot discover presentation fonts from the supplied runtime. Preserve the source/user font with sourceFont or fontFamily, or supply actual availableFonts.",
-    { cause: new AggregateError(errors, "Runtime font inventory unavailable") },
-  );
+  return families;
 }
 
 export function resolvePresentationFont(options = {}) {
@@ -57,9 +50,8 @@ export function resolvePresentationFont(options = {}) {
   const preferred = PREFERRED_PRESENTATION_FONTS.find((family) =>
     available.has(family.toLowerCase()));
   if (preferred) return available.get(preferred.toLowerCase());
-  const other = [...available.values()].sort()[0];
-  if (other) return other;
-  throw new Error("No available presentation font families were reported. Supply an installed family or preserve the source/user font explicitly.");
+  // PowerPoint can use Arial on the recipient's machine even if the preview host substitutes it.
+  return "Arial";
 }
 
 /** Chart text does not inherit the font assigned to surrounding slide shapes. */
@@ -111,12 +103,37 @@ export function makeNativeBulletParagraphs(items, options = {}) {
   }));
 }
 
-/** Ordinary requests use explicitTotalSlideCount; content-plus-cover is opt-in. */
+/** Keep formatted notes homogeneous, including the blank lines between sections. */
+export function makeSpeakerNotesParagraphs(options = {}) {
+  if (!options || typeof options !== "object" || Array.isArray(options) ||
+      Object.keys(options).some(key => key !== "cues" && key !== "sources")) {
+    throw new TypeError("Pass speaker notes as an object with cues and/or sources");
+  }
+  const { cues = [], sources = [] } = options;
+  const paragraphs = [];
+  for (const [heading, items] of [["Notes", cues], ["Sources", sources]]) {
+    if (!Array.isArray(items)) throw new TypeError(`${heading} must be a list of strings`);
+    for (const item of items) {
+      if (typeof item !== "string" || !item.trim() || item.includes("[object Object]")) {
+        throw new TypeError(`${heading} entries must contain the intended text`);
+      }
+    }
+    if (items.length === 0) continue;
+    if (paragraphs.length > 0) paragraphs.push({ runs: [] }, { runs: [] });
+    paragraphs.push({ runs: [{ run: heading, textStyle: { bold: true } }] });
+    paragraphs.push(...makeNativeBulletParagraphs(items, { spaceAfterPoints: 0 }));
+  }
+  return paragraphs;
+}
+
+/** Resolve total slides from the brief before building or validating the deck. */
 export function resolvePresentationSlideCount(options = {}) {
   const kinds = [
+    ["requestedSlideCount", "Requested slide count"],
     ["requestedContentSlideCount", "Requested content slide count"],
     ["explicitTotalSlideCount", "Explicit total slide count"],
     ["approvedFixedTemplateSlideCount", "Approved fixed-template slide count"],
+    ["maxTotalSlideCount", "Maximum total slide count"],
   ];
   for (const [key, label] of kinds) {
     const value = options[key];
@@ -130,15 +147,34 @@ export function resolvePresentationSlideCount(options = {}) {
       options.explicitTotalSlideCount !== options.approvedFixedTemplateSlideCount) {
     throw new Error("Explicit total conflicts with the approved fixed-template slide count");
   }
-  if (options.approvedFixedTemplateSlideCount !== undefined) {
-    return options.approvedFixedTemplateSlideCount;
+  const { requestedSlideCount, requestedContentSlideCount, maxTotalSlideCount } = options;
+  const roleIndex = (options.layoutArgs ?? []).indexOf("--cover-role");
+  const role = roleIndex < 0 ? "auto" : options.layoutArgs[roleIndex + 1];
+  let total = options.approvedFixedTemplateSlideCount ?? options.explicitTotalSlideCount;
+  if (total === undefined && requestedContentSlideCount !== undefined) {
+    total = requestedContentSlideCount + (role === "none" ? 0 : 1);
   }
-  if (options.explicitTotalSlideCount !== undefined) return options.explicitTotalSlideCount;
-  if (options.requestedContentSlideCount === undefined) return undefined;
-  if (options.requestedContentSlideCount >= 9999) {
+  if (total === undefined && requestedSlideCount !== undefined) {
+    const addCover = role === "cover" || role === "explicit_hybrid" ||
+      (role === "auto" && requestedSlideCount >= 3);
+    total = requestedSlideCount + (addCover ? 1 : 0);
+    if (maxTotalSlideCount !== undefined) total = Math.min(total, maxTotalSlideCount);
+  }
+  if (total !== undefined && maxTotalSlideCount !== undefined && total > maxTotalSlideCount) {
+    throw new Error("The required slide total exceeds the explicit maximum");
+  }
+  if (total !== undefined && total > 9999) {
     throw new Error("Requested content slides and dedicated cover exceed the safe count limit");
   }
-  return options.requestedContentSlideCount + 1;
+  const quote = options.coverOmissionRequestQuote;
+  if (quote !== undefined && (role !== "none" || typeof quote !== "string" ||
+      !quote.trim() || quote.length > 2000)) {
+    throw new Error("A cover omission needs the exact instruction to omit the cover or open directly on content");
+  }
+  if (role === "none" && (total ?? maxTotalSlideCount ?? Infinity) > 2 && quote === undefined) {
+    throw new Error("To omit a cover, quote the instruction in coverOmissionRequestQuote. Numbered topics alone use requestedContentSlideCount");
+  }
+  return total;
 }
 
 const MAX_PRESENTATION_BYTES = 250 * 1024 * 1024;
@@ -148,9 +184,10 @@ const VALUE_FLAGS = new Map([
   ["--expected-slide-count", /^[1-9]\d{0,3}$/],
   ["--require-native-table-slide", /^[1-9]\d{0,3}$/],
   ["--require-editorial-slide", /^[1-9]\d{0,3}$/],
+  ["--require-data-issue-slide", /^[1-9]\d{0,3}$/],
   ["--approved-heading-slide", /^[1-9]\d{0,3}$/],
   ["--approved-bullet-slide", /^[1-9]\d{0,3}$/],
-  ["--cover-role", /^(none|cover|explicit_hybrid)$/],
+  ["--cover-role", /^(auto|none|cover|explicit_hybrid|preserve)$/],
   ["--cover-word-limit", /^[1-9]\d{0,4}$/],
   ["--max-redundant-table-charts", /^\d{1,3}$/],
   ["--approved-redundant-chart-slide", /^[1-9]\d{0,3}$/],
@@ -169,7 +206,6 @@ const BOOLEAN_FLAGS = new Set([
   "--forbid-unapproved-decorative-icons",
   "--require-uniform-font-family",
   "--validate-bullet-geometry",
-  "--validate-heading-fit",
   "--validate-heading-punctuation",
   "--require-logo-bottom-left",
 ]);
@@ -205,12 +241,12 @@ function fontFamily(value) {
 
 /** Freeze actual task typography; a source exception is never inferred from output. */
 export async function normalizePresentationFontPolicy(value, runtime = {}) {
-  if (value === undefined) return { basis: "unspecified", families: [], scriptFonts: {} };
+  if (value === undefined) return { basis: "uniform", families: [], scriptFonts: {} };
   const input = value;
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("Font policy must be an explicit object");
   }
-  const keys = new Set(["basis", "families", "referencePath", "referenceSha256", "scriptFonts"]);
+  const keys = new Set(["basis", "families", "referencePath", "referenceSha256", "scriptFonts", "requestQuote"]);
   if (Object.keys(input).some((key) => !keys.has(key))) {
     throw new Error("Unknown font-policy property");
   }
@@ -227,6 +263,17 @@ export async function normalizePresentationFontPolicy(value, runtime = {}) {
       throw new Error("Chosen typography needs explicit bounded font families");
     }
     families = [...new Set(input.families.map(fontFamily))];
+  }
+  if (basis === "design" && families.length !== 1) {
+    throw new Error("A new design must use one presentation font family");
+  }
+  const quote = input.requestQuote;
+  if (quote !== undefined && (basis !== "user_request" || typeof quote !== "string" ||
+      !quote.trim() || quote.length > 2000)) {
+    throw new Error("Only user-requested typography accepts a bounded quote from the task");
+  }
+  if (basis === "user_request" && families.length > 1 && !quote?.trim()) {
+    throw new Error("Record the user's explicit instruction before declaring a font pair");
   }
   let reference;
   if (basis === "reference") {
@@ -278,11 +325,14 @@ export async function normalizePresentationFontPolicy(value, runtime = {}) {
     throw new Error("Script fallback is limited to ea, cs, or symbol glyphs");
   }
   const scriptFonts = Object.fromEntries(Object.entries(scripts).map(([script, family]) => [script, fontFamily(family)]));
-  return { basis, families, scriptFonts, ...(reference ? { reference } : {}) };
+  return { basis, families, scriptFonts, ...(quote ? { requestQuote: quote } : {}), ...(reference ? { reference } : {}) };
 }
 
 function applyPresentationFontPolicy(policy, fontPolicy) {
-  if (fontPolicy.basis === "unspecified") return;
+  if (fontPolicy.basis === "uniform") {
+    if (!policy.includes("--require-uniform-font-family")) policy.push("--require-uniform-font-family");
+    return;
+  }
   // Callers cannot bypass this with layoutArgs; only the validated task policy
   // supplies these flags. Script/source exceptions replace the old one-family test.
   if (fontPolicy.basis !== "default" || Object.keys(fontPolicy.scriptFonts).length) {
@@ -333,18 +383,46 @@ function normalizeCoverAndSlideCountPolicy(policy, options) {
   if (roleIndexes.length > 1 || countIndexes.length > 1) {
     throw new Error("Cover role and expected slide count must not be declared more than once");
   }
-  const role = roleIndexes.length ? policy[roleIndexes[0] + 1] : "none";
-  if (roleIndexes.length === 0) policy.push("--cover-role", role);
-  if ((policy.includes("--allow-cover-chart") || policy.includes("--allow-cover-table")) &&
-      role !== "explicit_hybrid") {
-    throw new Error("Cover charts and tables require an explicitly approved hybrid cover");
-  }
   const count = resolvePresentationSlideCount(options);
+  const defaultRole = (count ?? options.maxTotalSlideCount ?? Infinity) <= 2 &&
+    options.requestedContentSlideCount === undefined ? "none" : "cover";
+  const roleIndex = roleIndexes[0];
+  let role = defaultRole;
+  if (roleIndex === undefined) {
+    policy.push("--cover-role", role);
+  } else if (policy[roleIndex + 1] === "auto") {
+    policy[roleIndex + 1] = role;
+  } else {
+    role = policy[roleIndex + 1];
+  }
+  const allowExhibit = policy.includes("--allow-cover-chart") || policy.includes("--allow-cover-table");
+  if (allowExhibit) {
+    if (role !== "explicit_hybrid") {
+      throw new Error("Cover charts and tables require an explicitly approved hybrid cover");
+    }
+    if (options.coverExhibitRequestQuote === undefined) {
+      policy.push("--cover-exhibit-source", requireAbsolute(options.sourceTemplatePath, "Required hybrid cover template"));
+    } else if (typeof options.coverExhibitRequestQuote !== "string" ||
+        !options.coverExhibitRequestQuote.trim() || options.coverExhibitRequestQuote.length > 2000) {
+      throw new Error("A requested cover exhibit needs its exact instruction from the brief");
+    }
+  } else if (options.coverExhibitRequestQuote !== undefined) {
+    throw new Error("Declare the requested cover chart or table before supplying its instruction");
+  }
+  if (role === "preserve") {
+    policy.push("--cover-exhibit-source", requireAbsolute(options.sourcePresentationPath, "Original presentation for an unrelated edit"));
+  }
   if (count !== undefined) {
     if (countIndexes.length && Number(policy[countIndexes[0] + 1]) !== count) {
-      throw new Error("Expected slide count conflicts with content-plus-cover or explicit source total");
+      throw new Error("Expected slide count conflicts with the source-derived slide total");
     }
     if (countIndexes.length === 0) policy.push("--expected-slide-count", String(count));
+  }
+  if (options.maxTotalSlideCount !== undefined) {
+    if (countIndexes.length && Number(policy[countIndexes[0] + 1]) > options.maxTotalSlideCount) {
+      throw new Error("Expected slide count exceeds the explicit maximum");
+    }
+    policy.push("--max-slide-count", String(options.maxTotalSlideCount));
   }
   return policy;
 }
@@ -389,7 +467,7 @@ function normalizeNativeChartPolicy(options) {
   const targetDeclared = options.nativeChartTargetApplication !== undefined;
   const durableDeclared = options.requiredEmbeddedWorkbookChartOwnerSlides !== undefined;
   if (!declared) {
-    if (exceptionsDeclared || targetDeclared || durableDeclared) {
+    if (exceptionsDeclared || targetDeclared || durableDeclared || options.nativeChartContracts !== undefined) {
       throw new Error("Native-chart target, durability, and exceptions require explicit chart owners");
     }
     return undefined;
@@ -427,7 +505,21 @@ function normalizeNativeChartPolicy(options) {
   if (durableOwners.some((slide) => !owners.includes(slide))) {
     throw new Error("A durable embedded-workbook owner must target a declared native-chart slide");
   }
-  return { owners, exceptions, targetApplication, durableOwners };
+  const contracts = options.nativeChartContracts === undefined ? [] : options.nativeChartContracts;
+  if (!Array.isArray(contracts) || contracts.length > 256) {
+    throw new Error("nativeChartContracts must be a list of up to 256 chart checks");
+  }
+  const selected = new Set();
+  for (const contract of contracts) {
+    const match = typeof contract === "string" && /^([1-9][0-9]{0,3}):([1-9][0-9]{0,2}):(percent-distribution|count-distribution|column-line|column-line-custom-scale|waterfall-labels)$/.exec(contract);
+    if (!match || !owners.includes(Number(match[1])) || exceptions.includes(Number(match[1]))) {
+      throw new Error("Each chart contract must identify a chart on a declared native-chart slide");
+    }
+    const chart = match[1] + ":" + match[2];
+    if (selected.has(chart)) throw new Error("Declare one chart contract per chart");
+    selected.add(chart);
+  }
+  return { owners, exceptions, targetApplication, durableOwners, contracts };
 }
 
 function normalizeTemplateSourcePolicy(options) {
@@ -448,9 +540,15 @@ function normalizeTemplateSourcePolicy(options) {
       if (options[option]) explicitFlags.push(flag);
     }
   }
+  const coverTitle = options.templateCoverTitle;
+  if (coverTitle !== undefined && (!coverTitle ||
+      !Number.isSafeInteger(coverTitle.sourceShapeId) || coverTitle.sourceShapeId < 1 ||
+      typeof coverTitle.text !== "string" || !coverTitle.text.trim())) {
+    throw new Error("A template cover title needs its source shape ID and complete intended wording");
+  }
   const explicitCoverage = referencesDeclared || ratioDeclared;
-  if (!explicitCoverage && explicitFlags.length === 0) return undefined;
-  if (!sourceDeclared || !referencesDeclared || !ratioDeclared) {
+  if (!explicitCoverage && !coverTitle && explicitFlags.length === 0) return undefined;
+  if (!sourceDeclared || ((explicitCoverage || explicitFlags.length > 0) && (!referencesDeclared || !ratioDeclared))) {
     throw new Error("Template fidelity requires an approved source, reference slides, and an explicit ratio");
   }
   const references = referencesDeclared
@@ -472,6 +570,7 @@ function normalizeTemplateSourcePolicy(options) {
     references,
     ratio,
     flags: explicitFlags,
+    coverTitle,
   };
 }
 
@@ -605,8 +704,21 @@ function executeNativeTableArithmeticValidator(python, validator, candidate, con
   return { performed: true, ...report };
 }
 
-function executeNativeChartTitleValidator(python, validator, candidate, discovered) {
-  const { report } = executeOptionalValidator(python, validator, [candidate], "native-chart-titles");
+function executeNativeChartTitleValidator(python, validator, candidate, discovered, verbatimHeadings = []) {
+  if (!Array.isArray(verbatimHeadings) || verbatimHeadings.length > 100) {
+    throw new Error("requiredVerbatimHeadings must be a bounded list of exact user or template headings");
+  }
+  const args = [candidate];
+  for (const entry of verbatimHeadings) {
+    if (!entry || !Number.isInteger(entry.slide) || entry.slide < 1 || entry.slide > discovered.slideCount ||
+        typeof entry.text !== "string" || !entry.text.trim() || entry.text.length > 2048) {
+      throw new Error("Each required verbatim heading needs a slide number and its exact text");
+    }
+    const heading = entry.text.trim().replace(/\s+/gu, " ");
+    const digest = createHash("sha256").update(heading).digest("hex");
+    args.push("--verbatim-heading", `${entry.slide}:${digest}`);
+  }
+  const { report } = executeOptionalValidator(python, validator, args, "native-chart-titles");
   if (report.schema_version !== "presentation-native-chart-titles.v1" || report.passed !== true ||
       report.slide_count !== discovered.slideCount || report.native_chart_count !== discovered.count ||
       !/^[a-f0-9]{64}$/u.test(report.presentation_sha256 ?? "") ||
@@ -617,11 +729,15 @@ function executeNativeChartTitleValidator(python, validator, candidate, discover
     throw reportFailure("native-chart-titles", report,
       "Native chart-title validator returned inconsistent coverage or unresolved placeholders");
   }
+  for (const item of report.review_items ?? []) {
+    const location = item.chart === undefined ? `heading object ${item.object_id}` : `chart ${item.chart}`;
+    console.warn(`Slide ${item.slide}, ${location}: ${item.action}`);
+  }
   return { performed: true, ...report };
 }
 
 function executeNativeChartValidator(python, validator, candidate, policy) {
-  const args = [candidate, "--expected-chart-slides", policy.owners.join(",")];
+  const args = [candidate, "--expected-chart-slides", policy.owners.join(","), "--infer-rating-units"];
   if (policy.targetApplication !== undefined) {
     args.push("--target-application", policy.targetApplication);
   }
@@ -631,12 +747,17 @@ function executeNativeChartValidator(python, validator, candidate, policy) {
   for (const slide of policy.exceptions) {
     args.push("--approved-source-figure", String(slide));
   }
+  for (const contract of policy.contracts) args.push("--chart-contract", contract);
   const { exitCode, report } = executeOptionalValidator(
     python, validator, args, "native-quantitative-chart",
   );
   const expected = [...policy.owners].sort((left, right) => left - right);
   const actual = report.expected_quantitative_chart_slides;
-  if (report.passed !== true || report.failed_slide_count !== 0 ||
+  const reportedContracts = report.chart_contracts;
+  if ((policy.contracts.length > 0 && (!Array.isArray(reportedContracts) ||
+      reportedContracts.length !== policy.contracts.length ||
+      policy.contracts.some((contract) => !reportedContracts.includes(contract)))) ||
+      report.passed !== true || report.failed_slide_count !== 0 ||
       report.validated_slide_count !== expected.length || !Array.isArray(actual) ||
       actual.length !== expected.length || actual.some((slide, index) => slide !== expected[index]) ||
       !Array.isArray(report.results) || report.results.length !== expected.length ||
@@ -730,7 +851,7 @@ function verifyFirstPartyImport(candidate, expectedSlideCount) {
     nodeExecutable: process.execPath };
 }
 
-async function preparePortableChartData(python, packageDirectory, candidate, workspace, discovered, policy) {
+async function preparePortableChartData(python, packageDirectory, candidate, workspace, discovered, policy, chartSources, presentationFont) {
   const helper = path.join(packageDirectory, "materialize_literal_chart_workbooks.py");
   await inspectRegularFile(helper, "Packaged literal-chart snapshot adapter");
   const staging = await fs.mkdtemp(path.join(workspace, ".chart-data-"));
@@ -738,6 +859,12 @@ async function preparePortableChartData(python, packageDirectory, candidate, wor
   const prepared = path.join(staging, "candidate.pptx");
   const receiptPath = path.join(staging, "chart-data-snapshot.json");
   const args = [candidate, prepared, "--workspace", workspace, "--receipt", receiptPath];
+  if (presentationFont) args.push("--presentation-font", presentationFont);
+  if (chartSources !== undefined) {
+    const sourcesPath = path.join(staging, "chart-sources.json");
+    await fs.writeFile(sourcesPath, JSON.stringify(chartSources), { flag: "wx", mode: 0o600 });
+    args.push("--chart-sources", sourcesPath);
+  }
   for (const slide of policy.durableOwners) {
     // An explicitly source-required workbook/formula cannot be replaced by a snapshot.
     args.push("--require-source-workbook-slide", String(slide));
@@ -773,6 +900,9 @@ function executeTemplateSourceValidator(python, validator, candidate, policy) {
   if (policy.ratio !== undefined) {
     args.push("--minimum-ratio", String(policy.ratio));
   }
+  if (policy.coverTitle) {
+    args.push("--cover-title", String(policy.coverTitle.sourceShapeId), policy.coverTitle.text);
+  }
   args.push(...policy.flags);
   const { exitCode, report } = executeOptionalValidator(
     python, validator, args, "template-source-fidelity",
@@ -780,6 +910,9 @@ function executeTemplateSourceValidator(python, validator, candidate, policy) {
   if (report.schema_version !== "template_source_fidelity.v1" || report.passed !== true ||
       report.status !== "passed" || !Array.isArray(report.issue_codes) ||
       report.issue_codes.length !== 0 ||
+      (policy.coverTitle && (report.cover_title_status !== "passed" ||
+        String(report.cover_title_reference_shape_id) !== String(policy.coverTitle.sourceShapeId) ||
+        report.cover_title_text_sha256 !== createHash("sha256").update(policy.coverTitle.text).digest("hex"))) ||
       (policy.references.length > 0 && (!Number.isSafeInteger(report.reference_family_count) ||
         report.reference_family_count < 1 || report.reference_family_count > policy.references.length)) ||
       (policy.ratio !== undefined && (report.minimum_coverage_ratio !== policy.ratio ||
@@ -802,6 +935,22 @@ function executeTemplateSourceValidator(python, validator, candidate, policy) {
  * Paths, source-derived policies, and immutable validator locations are explicit.
  */
 export async function finalizePresentation(options = {}) {
+  let repairPath;
+  try {
+    return await finalizePresentationFile(options, async (workspace) => {
+      const dir = await fs.mkdtemp(path.join(workspace, ".connector-repair-"));
+      repairPath = path.join(dir, `${randomUUID()}.pptx`);
+      return repairPath;
+    });
+  } finally {
+    if (repairPath) {
+      await fs.unlink(repairPath).catch(() => {});
+      await fs.rmdir(path.dirname(repairPath)).catch(() => {});
+    }
+  }
+}
+
+async function finalizePresentationFile(options, createRepairPath) {
   for (const key of ["motionPolicy", "explanatoryMotion", "realWorldMotion", "verifiedStrokeMotion"]) {
     if (options[key] !== undefined) {
       throw new Error(`${key} is not supported by this presentation finalizer. Motion requires a separate supported workflow and validation.`);
@@ -862,11 +1011,29 @@ export async function finalizePresentation(options = {}) {
   if (fontPolicy.reference && [candidate, canonicalFinal].includes(fontPolicy.reference.path)) {
     throw new Error("A generated presentation cannot approve its own typography");
   }
+  policy.push("--require-semantic-heading-punctuation");
   applyPresentationFontPolicy(policy, fontPolicy);
+  if (options.sourcePresentationPath !== undefined && !policy.includes("--cover-exhibit-source")) {
+    const original = await fs.realpath(requireAbsolute(options.sourcePresentationPath, "Original presentation"));
+    if ([candidate, canonicalFinal].includes(original)) throw new Error("An output cannot approve its own typography");
+    policy.push("--font-size-original", original);
+  }
   verifyRequiredNativeTableOwners(options.requiredNativeTableOwnerSlides, policy);
   let chartPolicy = normalizeNativeChartPolicy(options);
   const sourceChartOwnersDeclared = chartPolicy !== undefined;
   const templatePolicy = normalizeTemplateSourcePolicy(options);
+  policy.push("--check-subtitle-rules");
+  if (options.sourceTemplatePath !== undefined) {
+    policy.push("--subtitle-rule-template", requireAbsolute(options.sourceTemplatePath, "Supplied template"));
+  }
+  if (options.requestedSubtitleRuleSlides !== undefined) {
+    const owners = normalizeRequiredSlideOwners(options.requestedSubtitleRuleSlides, "Requested subtitle rules");
+    if (typeof options.subtitleRuleRequestQuote !== "string" || !options.subtitleRuleRequestQuote.trim() ||
+        options.subtitleRuleRequestQuote.length > 2000) {
+      throw new Error("A requested subtitle rule needs the actual instruction from the brief");
+    }
+    for (const owner of owners) policy.push("--requested-subtitle-rule-slide", String(owner));
+  }
   const packageDirectory = path.dirname(await fs.realpath(integrity));
   const ownPackageDirectory = await fs.realpath(path.dirname(fileURLToPath(import.meta.url)));
   if (packageDirectory !== ownPackageDirectory) {
@@ -881,6 +1048,12 @@ export async function finalizePresentation(options = {}) {
   if (options.materializeLiteralChartWorkbooks !== undefined &&
       typeof options.materializeLiteralChartWorkbooks !== "boolean") {
     throw new Error("Literal-chart snapshot setting must be an explicit boolean");
+  }
+  if (options.chartSources !== undefined && (options.materializeLiteralChartWorkbooks !== true ||
+      options.chartSources === null || typeof options.chartSources !== "object" ||
+      Array.isArray(options.chartSources) || !Object.keys(options.chartSources).length ||
+      Object.values(options.chartSources).some(source => typeof source !== "string" || !source.trim()))) {
+    throw new Error("chartSources requires chart snapshots and a map of chart parts to plain-text source notes");
   }
   if (options.verifyArtifactToolImport !== undefined && typeof options.verifyArtifactToolImport !== "boolean") {
     throw new Error("First-party import setting must be an explicit boolean");
@@ -910,6 +1083,7 @@ export async function finalizePresentation(options = {}) {
       exceptions: [],
       targetApplication: undefined,
       durableOwners: [],
+      contracts: [],
     };
   }
   if (chartPolicy !== undefined) {
@@ -931,21 +1105,66 @@ export async function finalizePresentation(options = {}) {
       // The adapter itself rejects broken references and source-required lineage;
       // only complete literal data can be converted into an honest new snapshot.
       const prepared = await preparePortableChartData(
-        python, packageDirectory, candidate, workspace, discoveredCharts, chartPolicy,
-      );
+        python, packageDirectory, candidate, workspace, discoveredCharts, chartPolicy, options.chartSources, fontPolicy.families[0],
+      ).catch((snapshotError) => {
+        // Adapter exit 3 means all charts already have workbooks. Keep the original slide-level diagnosis.
+        if (snapshotError.validator === "chart-data-snapshot" && snapshotError.exitCode === 3) throw error;
+        throw snapshotError;
+      });
       candidate = prepared.candidate;
       candidateStat = prepared.candidateStat;
       chartDataPackaging = prepared.report;
     }
   }
+  if (options.chartSources !== undefined && chartDataPackaging === undefined) {
+    throw new Error("chartSources applies only to new snapshots. Add source notes to an existing embedded workbook when authoring it.");
+  }
   if (chartDataPackaging !== undefined) {
     integrityResult = executeValidator(python, integrity, candidate, [], "package-integrity");
   }
-  const validationHash = createHash("sha256").update(await fs.readFile(candidate)).digest("hex");
-  const chartTitleResult = executeNativeChartTitleValidator(python, chartTitleValidator, candidate, discoveredCharts);
-  const layoutResult = executeValidator(python, layout, candidate, policy, "presentation-layout");
-  if (fontPolicy.basis !== "unspecified" &&
-      (layoutResult.fontPolicy?.performed !== true || layoutResult.fontPolicy?.passed !== true)) {
+  let validationHash = createHash("sha256").update(await fs.readFile(candidate)).digest("hex");
+  const preserveSource = policy[policy.indexOf("--cover-role") + 1] === "preserve"
+    ? policy[policy.indexOf("--cover-exhibit-source") + 1] : undefined;
+  let sourceHash;
+  if (preserveSource) {
+    const stat = await inspectRegularFile(preserveSource, "Original presentation");
+    if (stat.size > MAX_PRESENTATION_BYTES) throw new Error("Original presentation is too large");
+    sourceHash = createHash("sha256").update(await fs.readFile(preserveSource)).digest("hex");
+  }
+  let layoutResult = executeValidator(python, layout, candidate, policy, "presentation-layout");
+  const receiptDirectory = path.dirname(candidate);
+  let connectorRepair;
+  if (preserveSource && layoutResult.warnings.some(w => w.kind === "connector_endpoint_outside_target")) {
+    const helper = path.join(packageDirectory, "repair_cloned_connectors.py");
+    await inspectRegularFile(helper, "Packaged connector repair");
+    const prepared = await createRepairPath(workspace);
+    const { report } = executeOptionalValidator(python, helper,
+      [preserveSource, candidate, prepared], "connector-repair");
+    if (report.source_sha256 !== sourceHash) throw new Error("Comparison source changed before connector repair");
+    if (report.arrows.length) {
+      if (report.input_sha256 !== validationHash) {
+        throw reportFailure("connector-repair", report, "Draft changed before connector repair");
+      }
+      candidateStat = await inspectRegularFile(prepared, "Prepared presentation");
+      validationHash = createHash("sha256").update(await fs.readFile(prepared)).digest("hex");
+      if (report.sha256 !== validationHash || candidateStat.size > MAX_PRESENTATION_BYTES) {
+        throw reportFailure("connector-repair", report, "Invalid connector repair output");
+      }
+      candidate = prepared;
+      connectorRepair = report;
+      chartResult = undefined; // A preflight chart report hashes the unrepaired draft.
+      integrityResult = executeValidator(python, integrity, candidate, [], "package-integrity");
+      layoutResult = executeValidator(python, layout, candidate, policy, "presentation-layout");
+    }
+  }
+  const chartTitleResult = executeNativeChartTitleValidator(python, chartTitleValidator, candidate, discoveredCharts, options.requiredVerbatimHeadings);
+  if (layoutResult.speaker_notes_slides_checked !== discoveredCharts.slideCount) {
+    throw reportFailure("presentation-layout", layoutResult, "The saved speaker notes were not checked on every slide");
+  }
+  if (layoutResult.subtitle_rules?.performed !== true || layoutResult.subtitle_rules?.passed !== true) {
+    throw reportFailure("presentation-layout", layoutResult, "The exported subtitle rules were not checked");
+  }
+  if (layoutResult.fontPolicy?.performed !== true || layoutResult.fontPolicy?.passed !== true) {
     throw reportFailure("presentation-layout", layoutResult, "Delivered typography was not validated");
   }
   // Unconditional: source-declared contracts add coverage, never replace the
@@ -972,6 +1191,9 @@ export async function finalizePresentation(options = {}) {
   ).digest("hex") !== templatePolicy.sha256) {
     throw new Error("Approved source template changed during finalization");
   }
+  if (preserveSource && createHash("sha256").update(await fs.readFile(preserveSource)).digest("hex") !== sourceHash) {
+    throw new Error("Comparison source changed during finalization");
+  }
   const originalAfter = await fs.lstat(originalCandidate);
   if (!originalAfter.isFile() || originalAfter.isSymbolicLink() ||
       originalAfter.ino !== originalCandidateStat.ino || originalAfter.size !== originalCandidateStat.size ||
@@ -989,7 +1211,7 @@ export async function finalizePresentation(options = {}) {
   const stage = path.join(parent, `.${path.basename(finalPath)}.${randomUUID()}.validated`);
   const receiptRequested = options.receiptPath
     ? requireAbsolute(options.receiptPath, "Private validation receipt")
-    : path.join(path.dirname(candidate), `.${path.basename(finalPath)}.validation.json`);
+    : path.join(receiptDirectory, `.${path.basename(finalPath)}.validation.json`);
   const receiptParent = await fs.realpath(path.dirname(receiptRequested)).catch(() => undefined);
   const receiptPath = receiptParent
     ? path.join(receiptParent, path.basename(receiptRequested))
@@ -1027,10 +1249,22 @@ export async function finalizePresentation(options = {}) {
       byteCount: bytes.byteLength,
       packageIntegrity: integrityResult,
       presentationLayout: layoutResult,
+      ...(connectorRepair && { connectorRepair }),
+      ...(options.coverOmissionRequestQuote === undefined ? {} : {
+        coverOmissionRequestSha256: createHash("sha256").update(options.coverOmissionRequestQuote).digest("hex"),
+      }),
+      ...(options.coverExhibitRequestQuote === undefined ? {} : {
+        coverExhibitRequestSha256: createHash("sha256").update(options.coverExhibitRequestQuote).digest("hex"),
+      }),
+      ...(options.requestedSubtitleRuleSlides === undefined ? {} : {
+        subtitleRuleRequestSha256: createHash("sha256").update(options.subtitleRuleRequestQuote).digest("hex"),
+      }),
       fontSelection: {
         basis: fontPolicy.basis,
         approvedFamilies: fontPolicy.families,
         scriptFonts: fontPolicy.scriptFonts,
+        userRequestQuoteSha256: fontPolicy.requestQuote
+          ? createHash("sha256").update(fontPolicy.requestQuote).digest("hex") : null,
         referenceSha256: fontPolicy.reference?.sha256 ?? null,
         referenceFontsVerifiedInEncodedText: fontPolicy.reference?.fontsVerifiedInEncodedText ?? false,
         ...layoutResult.fontPolicy,

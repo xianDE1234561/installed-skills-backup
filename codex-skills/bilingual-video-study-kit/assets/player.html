@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="@@THEME@@">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@@TITLE@@ · 逐段播放版</title>
+<style>
+@@THEME_CSS@@
+:root { color-scheme: light; color: var(--ink); background: var(--screen-surround);
+  font: 16px/1.58 var(--chinese); }
+* { box-sizing: border-box; }
+body { margin: 0; }
+header, main { max-width: 1080px; margin: auto; padding: 16px; }
+header { padding-top: 34px; padding-bottom: 22px; }
+h1, h2, p { margin: 0; overflow-wrap: anywhere; }
+#collection { margin-bottom: 4px; color: var(--accent); font-size: .86rem; font-weight: 700; }
+h1 { font-family: var(--heading); line-height: 1.24; margin-bottom: 8px; }
+#cover-subtitle { color: var(--muted); font: 1.14rem/1.35 var(--english); margin-bottom: 6px; }
+#details { color: var(--muted); font-size: .88rem; }
+h2 { color: var(--accent); margin: 27px 0 8px; font-size: 1.18rem; }
+h2 span { display: block; color: var(--muted); font-size: .88rem; font-weight: normal; }
+button, select, input { font: inherit; accent-color: var(--control); }
+button, select { border: 1px solid var(--control-border); border-radius: 6px;
+  color: var(--control-ink); background: var(--paper); }
+button { padding: .3rem .62rem; cursor: pointer; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--active-border); outline-offset: 3px; }
+button:disabled { opacity: .5; cursor: default; }
+#controls { position: sticky; top: 0; z-index: 1; background: var(--paper); border-block: 1px solid var(--rule); }
+.rail { max-width: 1080px; margin: auto; padding: 10px 16px; }
+.transport, .options { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.options { margin-top: 9px; font-size: .86rem; }
+#toggle { min-width: 5rem; padding: .43rem .9rem; border-radius: 99rem; border-color: var(--accent);
+  color: #fff; background: var(--accent); font-weight: 700; }
+#toggle:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+#seek { flex: 1 1 150px; min-width: 80px; height: 28px; cursor: pointer; }
+#seek:disabled { cursor: default; }
+#status { color: var(--warning); }
+#status:empty { display: none; }
+.time { color: var(--muted); font-family: var(--timecode); font-variant-numeric: tabular-nums; }
+#time { font-size: .83rem; min-width: 18ch; }
+.segment { display: block; width: 100%; color: inherit; padding: 12px 14px; margin-bottom: 10px; text-align: left;
+  scroll-margin-top: 148px; border-color: var(--rule); }
+.segment:hover { border-color: var(--control-border); }
+.segment[aria-current="true"] { background: var(--active-paper); border-color: var(--active-border);
+  box-shadow: inset 3px 0 var(--active-border); }
+.segment[aria-current="true"] .time { color: var(--accent); font-weight: 700; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.pair span, .notes span { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pair [lang="en"] { font-family: var(--english); }
+.notes { display: none; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--rule);
+  color: var(--note-ink); font-size: .85rem; }
+.show-notes .notes { display: block; }
+@media (max-width: 630px) {
+  header { padding-top: 22px; }
+  .pair { grid-template-columns: 1fr; gap: 4px; }
+  .segment { scroll-margin-top: 195px; }
+}
+@media (max-width: 420px) {
+  #seek { flex-basis: 102px; }
+}
+</style>
+<header><p id="collection" hidden></p><h1 id="title"></h1><p id="cover-subtitle" lang="en" hidden></p><p id="details"></p></header>
+<nav id="controls" aria-label="播放控制">
+  <div class="rail">
+    <div class="transport">
+    <button id="previous" type="button" disabled>上一段</button>
+    <button id="toggle" type="button">播放</button>
+    <button id="next" type="button">下一段</button>
+    <input id="seek" type="range" min="0" max="0" value="0" step=".05" aria-label="本段进度" disabled>
+    <span class="time" id="time"></span>
+    </div>
+    <div class="options">
+    <label>倍速 <select id="speed">
+      <option value=".75">0.75×</option><option value="1" selected>1×</option>
+      <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+    </select></label>
+    <label>模式 <select id="mode">
+      <option value="chain">连播下一段</option><option value="one">只播当前段</option>
+      <option value="loop">单段循环</option>
+    </select></label>
+    <label><input id="follow" type="checkbox" checked> 自动跟随</label>
+    <label id="note-control"><input id="notes" type="checkbox"> 显示批注</label>
+    <span id="status" role="status"></span>
+    </div>
+  </div>
+</nav>
+<main id="transcript"></main>
+<script id="master" type="application/json">@@DATA@@</script>
+<script>
+const data = JSON.parse(document.getElementById('master').textContent);
+const byId = id => document.getElementById(id);
+const make = (tag, text = '', cls = '') => {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = cls;
+  return node;
+};
+function clock(ms) {
+  const seconds = Math.floor(ms / 1000);
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  const ss = String(seconds % 60).padStart(2, '0');
+  const hh = Math.floor(seconds / 3600);
+  return hh ? String(hh).padStart(2, '0') + ':' + mm + ':' + ss : mm + ':' + ss;
+}
+const sections = new Map(data.sections.map(section => [section.id, section]));
+const rows = [];
+let currentSection;
+byId('title').textContent = data.cover_title || data.title;
+if (data.cover_subtitle) {
+  byId('cover-subtitle').textContent = data.cover_subtitle;
+  byId('cover-subtitle').hidden = false;
+}
+if (data.collection) {
+  byId('collection').textContent = data.collection;
+  byId('collection').hidden = false;
+}
+byId('details').textContent = data.details.map(([label, value]) => label + ' ' + value).join('　');
+byId('note-control').hidden = !Object.keys(data.notes).length;
+for (const [index, paragraph] of data.paragraphs.entries()) {
+  const transcript = byId('transcript');
+  if (currentSection !== paragraph.section) {
+    currentSection = paragraph.section;
+    const section = sections.get(currentSection);
+    const heading = make('h2', section.zh);
+    heading.append(make('span', section.en + ' · ' + clock(section.start_ms)));
+    transcript.append(heading);
+  }
+  const row = make('button', '', 'segment');
+  row.type = 'button';
+  row.dataset.paragraph = paragraph.id;
+  row.append(make('span', clock(paragraph.range_ms[0]), 'time'));
+  for (const part of paragraph.parts) {
+    const pair = make('span', '', 'pair');
+    const en = make('span', part.en);
+    en.lang = 'en';
+    pair.append(en, make('span', part.zh));
+    row.append(pair);
+    if (part.note_numbers?.length) {
+      const notes = make('span', '', 'notes');
+      for (const number of part.note_numbers) {
+        const note = data.notes[number];
+        notes.append(make('span', '〔' + number + ' · ' + clock(note.at_ms) + ' · ' + note.text + '〕'));
+      }
+      row.append(notes);
+    }
+  }
+  row.addEventListener('click', () => index === active ? toggle() : select(index));
+  transcript.append(row);
+  rows.push(row);
+}
+
+let active = -1;
+let audio = null;
+const control = byId('toggle');
+const seek = byId('seek');
+const previous = byId('previous');
+const next = byId('next');
+const status = byId('status');
+next.disabled = rows.length < 2;
+function progress() {
+  if (!audio) return;
+  const clip = data.clips[active];
+  const position = Math.round(audio.currentTime * 1000);
+  seek.value = audio.currentTime;
+  byId('time').textContent = clock(position) + ' / ' + clock(clip.duration_ms) +
+    ' · 全片 ' + clock(clip.start_ms + position);
+}
+function play(track) {
+  status.textContent = '';
+  track.play().catch(error => {
+    if (track === audio && error.name !== 'AbortError') {
+      control.textContent = '播放';
+      status.textContent = '音频播放失败，请重试当前段。';
+    }
+  });
+}
+function select(index) {
+  if (index < 0 || index >= rows.length) return;
+  if (audio) audio.pause();
+  if (active >= 0) rows[active].removeAttribute('aria-current');
+  active = index;
+  rows[index].setAttribute('aria-current', 'true');
+  if (byId('follow').checked) rows[index].scrollIntoView({block: 'center', behavior: 'smooth'});
+  previous.disabled = index === 0;
+  next.disabled = index === rows.length - 1;
+  const clip = data.clips[index];
+  const track = new Audio('data:audio/mp4;base64,' + clip.base64);
+  audio = track;
+  track.playbackRate = Number(byId('speed').value);
+  seek.disabled = false;
+  seek.max = clip.duration_ms / 1000;
+  control.textContent = '播放';
+  progress();
+  track.addEventListener('timeupdate', () => { if (track === audio) progress(); });
+  track.addEventListener('playing', () => { if (track === audio) control.textContent = '暂停'; });
+  track.addEventListener('pause', () => { if (track === audio) control.textContent = '播放'; });
+  track.addEventListener('ended', () => {
+    if (track !== audio) return;
+    const mode = byId('mode').value;
+    if (mode === 'loop') {
+      track.currentTime = 0;
+      play(track);
+    } else if (mode === 'chain' && active < rows.length - 1) {
+      select(active + 1);
+    } else {
+      control.textContent = '播放';
+    }
+  });
+  play(track);
+}
+function toggle() {
+  if (!audio || audio.error) {
+    select(Math.max(active, 0));
+  } else if (audio.paused) {
+    if (audio.ended) audio.currentTime = 0;
+    play(audio);
+  } else {
+    audio.pause();
+  }
+}
+control.addEventListener('click', toggle);
+previous.addEventListener('click', () => select(active - 1));
+next.addEventListener('click', () => select(active + 1));
+seek.addEventListener('input', () => { if (audio) audio.currentTime = Number(seek.value); });
+byId('speed').addEventListener('change', event => {
+  if (audio) audio.playbackRate = Number(event.target.value);
+});
+byId('notes').addEventListener('change', event => {
+  document.body.classList.toggle('show-notes', event.target.checked);
+});
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
+      event.target.closest('input, select, textarea, button, a, [contenteditable]')) return;
+  switch (event.code) {
+    case 'Space': toggle(); break;
+    case 'ArrowLeft': select(active - 1); break;
+    case 'ArrowRight': select(active + 1); break;
+    case 'KeyN': if (!byId('note-control').hidden) byId('notes').click(); break;
+    default: return;
+  }
+  event.preventDefault();
+});
+</script>
+</html>

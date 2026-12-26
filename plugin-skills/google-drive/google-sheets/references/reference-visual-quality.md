@@ -20,4 +20,8 @@ Never sheet-wide autofit or restyle an edit, import, reference, or template with
 
 ## Google Sheets Evidence - Visual Verification
 
-If CUA is authenticated and enabled, use it for visual verification of each sheet. If CUA is unavilable, export the Google Sheet to `.xlsx` and import, render and inspect via artifact_tool_v2. Note that Gsheet specific structures may not fully port to local .xlsx and there are known compatability differences between Gsheet and Excel. Do not verify via exported PDF as it may look very different. If none of these available, do a best effort visual validation pass by reading the formatting and style details directly from GoogleSheet API.
+Use CUA to check each sheet visually when it is enabled and authenticated.
+
+If CUA is unavailable and the workspace provides the JavaScript package `@oai/artifact-tool`, export the Google Sheet to `.xlsx` and open it with `SpreadsheetFile.importXlsx()`. For each sheet, check the relevant ranges with `workbook.inspect()` and view the PNG previews from `workbook.render()`. Google Sheets features can change during export, so check discrepancies against the native sheet. Avoid PDF exports for this check because their layout can differ.
+
+If both visual checks are unavailable, review the formatting and style metadata through the Google Sheets API and report the limits of that review.

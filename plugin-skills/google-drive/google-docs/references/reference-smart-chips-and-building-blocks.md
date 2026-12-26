@@ -12,7 +12,9 @@ All write examples below are Google Docs API request objects passed in the conne
 | Person | `person` | `insertPerson` | Verified email |
 | Google resource | `richLink` | `insertRichLink` | Supported resource URL |
 
-Use chips when requested or when matching an existing field. Find them in paragraph `elements`; text-search helpers may not match their displayed labels. Use returned ranges and properties for edits and verification, not the label alone.
+Use native people chips by default for relevant people in content being created or edited, even when the user did not ask for tagging. Use a verified email from supplied sources or existing chips, or resolve it with a targeted available connected profile/directory lookup. If no unique verified email can be resolved, keep the source name as plain text and disclose that it could not be tagged; never guess an address. A literal `@Name` or `mailto:` link is not a people chip. Respect explicit plain-text or verbatim-output requests and the requested edit scope. Tagging does not authorize changing file sharing or sending a separate notification.
+
+Use date or Google resource chips when requested, when matching a template, or in a working field such as a deadline or source file. Find chips in paragraph `elements`; text-search helpers may not match their displayed labels. Use returned ranges and properties for edits and verification, not the label alone.
 
 Example requests (replace indexes, tab IDs, and source values before use):
 
@@ -45,7 +47,7 @@ Example requests (replace indexes, tab IDs, and source values before use):
 
 ## Dropdowns
 
-Pass dropdown request objects to the connector's `batch_update_document` tool. Example `requests` for creating a definition and inserting it into an empty paragraph:
+Use a dropdown when an editor will choose among defined values, such as review statuses. The instance stores the current selection, and its definition supplies the choices. Pass dropdown request objects to the connector's `batch_update_document` tool. Example `requests` for creating a definition and inserting it into an empty paragraph:
 
 ```json
 [

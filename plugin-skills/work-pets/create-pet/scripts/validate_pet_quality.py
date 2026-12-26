@@ -179,7 +179,7 @@ def inspect_look_registration(
     errors: list[str],
     warnings: list[str],
 ) -> dict[str, object]:
-    neutral = cell_bbox(atlas, 0, 0)
+    neutral = cell_bbox(atlas, 0, 6) or cell_bbox(atlas, 0, 0)
     if neutral is None:
         errors.append("the idle neutral frame is empty")
         return {}
@@ -268,7 +268,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("atlas")
     parser.add_argument("--atlas-validation", required=True)
-    parser.add_argument("--chroma-report", required=True)
     parser.add_argument("--frame-review", required=True)
     parser.add_argument("--direction-semantics", required=True)
     parser.add_argument("--continuity", required=True)
@@ -283,14 +282,12 @@ def main() -> None:
     warnings: list[str] = []
     atlas_path = Path(args.atlas).expanduser().resolve()
     atlas_validation = read_report(args.atlas_validation, "atlas validation", errors)
-    chroma = read_report(args.chroma_report, "chroma cleanup", errors)
     frame_review = read_report(args.frame_review, "standard-frame review", errors)
     semantics = read_report(args.direction_semantics, "direction semantics", errors)
     continuity = read_report(args.continuity, "direction continuity", errors)
 
     for label, report in (
         ("atlas validation", atlas_validation),
-        ("chroma cleanup", chroma),
         ("standard-frame review", frame_review),
         ("direction continuity", continuity),
     ):

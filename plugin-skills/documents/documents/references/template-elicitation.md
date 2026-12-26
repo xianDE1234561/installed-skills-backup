@@ -1,8 +1,8 @@
 # Artifact Template Selection
 
-Open the template selection picker for creating new documents when the user has not provided a template, reference, or visual direction. Also open the picker when the user asks to browse or upload templates. Do not open it if the user declines templates, requests a connected-source design search, or if `list_artifact_templates` is unavailable this turn. Subject matter, audience, tone, company names, and source files do not by themselves specify a template or visual direction.
+Open the picker only when the user explicitly asks to browse or upload templates for a Word document. Use a supplied template directly. For a new document without a supplied design, use the [default styles](../SKILL.md#new-document-default-styles). Skip the picker if the user declines templates, requests a connected-source design search, or if `list_artifact_templates` is unavailable this turn.
 
-Call `list_artifact_templates({artifactKind, request})` with `artifactKind: "document"`, or `"google-docs"` for Google Docs requests. Include compatible Office and Google templates without changing the requested output format.
+Call `list_artifact_templates({artifactKind, request})` with `artifactKind: "document"`. Include compatible Office and Google templates without changing the requested output format.
 
 Rank templates by relevance, breaking ties in favor of personal or shared templates. Include a mix of styles. Pass their `skillName` values unchanged to `choose_artifact_template({artifactKind, request, templates})` and call it once. Set `includeAllTemplates: true` only when the user requests the full catalog. The picker displays at most ten templates.
 

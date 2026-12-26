@@ -8,11 +8,13 @@ threshold is returned. Supplying no explicit requirement is a neutral no-op.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import math
 import posixpath
 import sys
+import unicodedata
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +44,7 @@ class TemplateFidelityRequirements:
     require_placeholder_geometry: bool = False
     require_photographic_background: bool = False
     geometry_tolerance_emu: int = 0
+    cover_title: tuple[str, str] | None = None
 
     @property
     def enabled(self) -> bool:
@@ -51,6 +54,7 @@ class TemplateFidelityRequirements:
             or self.require_exact_dimensions
             or self.require_placeholder_geometry
             or self.require_photographic_background
+            or self.cover_title is not None
         )
 
 
@@ -65,6 +69,7 @@ class _SlideProfile:
 class _Presentation:
     dimensions: tuple[int, int]
     slides: tuple[_SlideProfile, ...]
+    cover: ElementTree.Element | None = None
 
 
 def _require(condition: bool, code: str) -> None:
@@ -230,8 +235,7 @@ def _photographic_background(
     return False
 
 
-def _slide_profile(package: zipfile.ZipFile, part: str) -> _SlideProfile:
-    slide = _xml(package, part)
+def _slide_profile(package: zipfile.ZipFile, part: str, slide: ElementTree.Element) -> _SlideProfile:
     slide_rels = _relationships(package, part)
     layout_target = _relationship_of_type(slide_rels, "/slideLayout")
     layout_part = _resolved(part, layout_target) if layout_target else None
@@ -277,7 +281,7 @@ def _slide_profile(package: zipfile.ZipFile, part: str) -> _SlideProfile:
     )
 
 
-def _read_presentation(value: str | Path | bytes) -> _Presentation:
+def _read_presentation(value: str | Path | bytes, *, need_cover: bool = False) -> _Presentation:
     handle: io.BytesIO | str | Path = io.BytesIO(value) if isinstance(value, bytes) else value
     try:
         with zipfile.ZipFile(handle) as package:
@@ -314,24 +318,33 @@ def _read_presentation(value: str | Path | bytes) -> _Presentation:
             _require(all(x > 0 for x in dimensions), "invalid_presentation_dimensions")
             relationships = _relationships(package, "ppt/presentation.xml")
             slides = []
+            cover = None
             for item in presentation.findall("./p:sldIdLst/p:sldId", NS):
                 relationship = relationships.get(item.get("{" + R + "}id", ""))
                 _require(
                     relationship is not None and relationship.get("type", "").endswith("/slide"),
                     "missing_slide_relationship",
                 )
-                slides.append(
-                    _slide_profile(
-                        package, _resolved("ppt/presentation.xml", relationship["target"])
-                    )
-                )
-            return _Presentation(dimensions=dimensions, slides=tuple(slides))
+                part = _resolved("ppt/presentation.xml", relationship["target"])
+                slide = _xml(package, part)
+                if need_cover and not slides:
+                    cover = slide
+                slides.append(_slide_profile(package, part, slide))
+            return _Presentation(dimensions=dimensions, slides=tuple(slides), cover=cover)
     except zipfile.BadZipFile as exc:
         raise TemplateGateError("invalid_powerpoint_package") from exc
 
 
 def _valid_requirements(value: TemplateFidelityRequirements) -> None:
     _require(isinstance(value, TemplateFidelityRequirements), "invalid_template_requirements")
+    if value.cover_title is not None:
+        _require(
+            isinstance(value.cover_title, tuple) and len(value.cover_title) == 2
+            and all(isinstance(part, str) for part in value.cover_title)
+            and value.cover_title[0].isascii() and value.cover_title[0].isdigit()
+            and 0 < len(value.cover_title[1].split()) <= 256,
+            "invalid_cover_title_contract",
+        )
     indices = value.reference_slide_indices
     _require(
         isinstance(indices, tuple)
@@ -380,6 +393,106 @@ def _geometry_equal(source: _SlideProfile, generated: _SlideProfile, tolerance: 
     return True
 
 
+def _cover_shapes(cover: ElementTree.Element):
+    """Read editable text boxes, excluding hidden shapes and groups."""
+
+    def walk(parent):
+        for item in parent:
+            if item.tag == "{" + P + "}grpSp":
+                props = item.find("p:nvGrpSpPr/p:cNvPr", NS)
+                if props is None or props.get("hidden") not in {"1", "true"}:
+                    yield from walk(item)
+            elif item.tag == "{" + P + "}sp":
+                props = item.find("p:nvSpPr/p:cNvPr", NS)
+                if props is not None and props.get("hidden") not in {"1", "true"}:
+                    yield props.get("id"), item
+
+    tree = cover.find("p:cSld/p:spTree", NS)
+    if tree is not None:
+        yield from walk(tree)
+
+
+def _cover_words(shape: ElementTree.Element) -> list[str]:
+    paragraphs = []
+    for paragraph in shape.findall("p:txBody/a:p", NS):
+        fragments = [
+            " " if item.tag == "{" + A + "}br" else item.findtext("a:t", "", NS)
+            for item in paragraph
+        ]
+        paragraphs.append("".join(fragments))
+    return " ".join(paragraphs).casefold().split()
+
+
+def _cover_run_styles(shape: ElementTree.Element) -> set:
+    # Layout/theme-dependent fonts, autofit and other scripts require visual review.
+    # Never credit the whole title solely from the first run in a text box.
+    styles = set()
+    if shape.find("p:txBody/a:bodyPr/a:normAutofit", NS) is not None:
+        return {None}
+    for paragraph in shape.findall("p:txBody/a:p", NS):
+        default = paragraph.find("a:pPr/a:defRPr", NS)
+        for run in paragraph:
+            text = run.findtext("a:t", "", NS).strip()
+            if not text:
+                continue
+            if any(ch.isalpha() and "LATIN" not in unicodedata.name(ch, "") for ch in text):
+                styles.add(None)
+                continue
+            size = bold = family = None
+            for layer in (default, run.find("a:rPr", NS)):
+                if layer is None:
+                    continue
+                size = layer.get("sz", size)
+                bold = layer.get("b", bold)
+                latin = layer.find("a:latin", NS)
+                if latin is not None:
+                    family = latin.get("typeface")
+            if (
+                family and not family.startswith("+")
+                and size and size.isascii() and size.isdigit() and len(size) <= 6
+                and 100 <= int(size) <= 400000
+                and bold in {"0", "1", "false", "true"}
+            ):
+                styles.add((family.casefold(), int(size), bold in {"1", "true"}))
+            else:
+                styles.add(None)
+    return styles
+
+
+def _cover_title_issue(source, generated, shape_id: str, title: str) -> tuple[str, str | None]:
+    references = [shape for identity, shape in _cover_shapes(source) if identity == shape_id]
+    if len(references) != 1:
+        return "manual_review", "cover_title_reference_unresolved"
+    expected = _cover_run_styles(references[0])
+    if len(expected) != 1 or None in expected:
+        return "manual_review", "cover_title_reference_style_unresolved"
+
+    # Match the declared title as a sequence of whole text boxes independently of
+    # slide z-order. Multiple plausible sequences cannot establish which is the title.
+    words = title.casefold().split()
+    fragments = [(shape, _cover_words(shape)) for _, shape in _cover_shapes(generated)]
+    paths = [[] for _ in range(len(words) + 1)]
+    paths[0] = [()]
+    for start, candidates in enumerate(paths[:-1]):
+        if not candidates:
+            continue
+        for shape, part in fragments:
+            end = start + len(part)
+            if part and part == words[start:end] and len(paths[end]) < 2:
+                paths[end].extend((path + (shape,)) for path in candidates[:2 - len(paths[end])])
+    if not paths[-1]:
+        return "failed", "cover_title_text_missing"
+    matched = paths[-1][0]
+    if len(paths[-1]) != 1 or len(set(matched)) != len(matched):
+        return "manual_review", "cover_title_match_ambiguous"
+    observed = set().union(*(_cover_run_styles(shape) for shape in matched))
+    if observed - expected - {None}:
+        return "failed", "cover_title_typography_mismatch"
+    if observed != expected:
+        return "manual_review", "cover_title_generated_style_unresolved"
+    return "passed", None
+
+
 def validate_template_source_fidelity(
     source_template: str | Path | bytes,
     generated_presentation: str | Path | bytes,
@@ -406,11 +519,21 @@ def validate_template_source_fidelity(
     if not requirements.enabled:
         return result
 
-    source = _read_presentation(source_template)
-    generated = _read_presentation(generated_presentation)
+    need_cover = requirements.cover_title is not None
+    source = _read_presentation(source_template, need_cover=need_cover)
+    generated = _read_presentation(generated_presentation, need_cover=need_cover)
     _require(bool(generated.slides), "generated_presentation_has_no_slides")
     result["generated_slide_count"] = len(generated.slides)
     issues: set[str] = set()
+    if requirements.cover_title is not None:
+        _require(source.cover is not None, "reference_cover_missing")
+        shape_id, title = requirements.cover_title
+        state, issue = _cover_title_issue(source.cover, generated.cover, shape_id, title)
+        result["cover_title_status"] = state
+        result["cover_title_reference_shape_id"] = shape_id
+        result["cover_title_text_sha256"] = hashlib.sha256(title.encode()).hexdigest()
+        if issue:
+            issues.add(issue)
     if requirements.require_exact_dimensions:
         result["dimensions_match"] = source.dimensions == generated.dimensions
         if not result["dimensions_match"]:
@@ -497,6 +620,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-placeholder-geometry", action="store_true")
     parser.add_argument("--require-photographic-background", action="store_true")
     parser.add_argument("--geometry-tolerance-emu", type=int, default=0)
+    parser.add_argument(
+        "--cover-title", nargs=2, metavar=("SOURCE_SHAPE_ID", "FULL_TITLE"),
+        help="Compare the full declared editable cover title to an explicitly styled source cover shape",
+    )
     args = parser.parse_args(argv)
     try:
         requirements = TemplateFidelityRequirements(
@@ -506,6 +633,7 @@ def main(argv: list[str] | None = None) -> int:
             require_placeholder_geometry=args.require_placeholder_geometry,
             require_photographic_background=args.require_photographic_background,
             geometry_tolerance_emu=args.geometry_tolerance_emu,
+            cover_title=tuple(args.cover_title) if args.cover_title is not None else None,
         )
         result = validate_template_source_fidelity(
             args.source_template, args.generated_presentation, requirements

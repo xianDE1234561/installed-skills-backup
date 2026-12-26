@@ -10,7 +10,7 @@ For read-only questions, inspect relevant source records, calculations, definiti
 ### Tab structure
 
 - Keep raw clinical/administrative records distinct from calculations and reports. These are roles, not a mandatory three-tab template: use separate tabs when different datasets, access, refresh or review needs justify them; otherwise use clearly separated regions without changing original records.
-- In a clinical context, you might have one sheet for patient-level data (each row = one patient or encounter), and another that summarizes by clinic or month.
+- In a clinical context, you might have one sheet for patient-level d¢ata (each row = one patient or encounter), and another that summarizes by clinic or month.
 - A staff list and appointment schedule may need separate tabs when their records or update owners differ.
 - Name each tab descriptively, such as “Appointments_RawData”, “Clinic KPI Dashboard”.
 
@@ -23,7 +23,7 @@ For read-only questions, inspect relevant source records, calculations, definiti
 
 ### Formulas
 
-- For clinical indicators such as average length of stay or readmission rates, preserve the source definitions, periods and denominators. Use [Choosing Formulas and Excel Tools](../SKILL.md#choosing-formulas-and-excel-tools) for aggregation.
+- For clinical indicators such as average length of stay or readmission rates, preserve the source definitions, periods and denominators. Use [Choosing Formulas and Excel Tools](../formula_guidelines.md#choosing-formulas-and-excel-tools) for aggregation.
 - Where calculations involve thresholds or guidelines (say, flagging patients with BMI over a certain value), consider referencing those thresholds from a single cell named “BMI_threshold” so that it’s clear and adjustable, rather than embedding the number in multiple formulas.
 - Follow [Checks and Audit](../SKILL.md#checks-and-audit) for relevant completeness and reconciliation checks. Independently verify critical clinical calculations against an authoritative source or qualified review and state when that verification is unavailable. Use only source-supported thresholds and definitions; do not invent clinical advice or change source protocols.
 

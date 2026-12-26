@@ -427,6 +427,12 @@ Guides:
 - Marketing and advertising: `domain_guidance/marketing_advertising.md`
 - Scientific research: `domain_guidance/scientific_research.md`
 
+## Correcting a figure
+
+Trace formulas, subtotals and pasted values back to their inputs. Within the requested scope, correct each confirmed input and update pasted copies as values for the same measure and period. Preserve working formulas. Ask for any missing breakdown and get permission before editing another file.
+
+After recalculation, reread source and report ranges. Check for missing measures, obsolete targets and incorrect percentages. Flag remaining discrepancies.
+
 ## Create and Edits
 For any task that requires modifying or creating a workbook:
 

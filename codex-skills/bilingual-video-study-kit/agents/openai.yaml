@@ -1,0 +1,4 @@
+interface:
+  display_name: "视频双语精读与逐段音频"
+  short_description: "根据视频已有的中英字幕制作精读对照稿与离线逐段播放版"
+  default_prompt: "用 $bilingual-video-study-kit 把这条视频做成中英双语精读稿和离线逐段播放版。"

@@ -4,7 +4,7 @@ Every newly hatched pet uses an 8-column x 11-row atlas with 192x208 cells. The 
 
 | Row | State             | Used columns | Durations                                              |
 | --- | ----------------- | -----------: | ------------------------------------------------------ |
-| 0   | idle              |          0-5 | 280, 110, 110, 140, 140, 320 ms                        |
+| 0   | idle              | 0-5; neutral 6 | 280, 110, 110, 140, 140, 320 ms                        |
 | 1   | running-right     |          0-7 | 120 ms each, final 220 ms                              |
 | 2   | running-left      |          0-7 | 120 ms each, final 220 ms                              |
 | 3   | waving            |          0-3 | 140 ms each, final 280 ms                              |
@@ -16,7 +16,7 @@ Every newly hatched pet uses an 8-column x 11-row atlas with 192x208 cells. The 
 | 9   | look directions A |          0-7 | 000, 022.5, 045, 067.5, 090, 112.5, 135, 157.5 degrees |
 | 10  | look directions B |          0-7 | 180, 202.5, 225, 247.5, 270, 292.5, 315, 337.5 degrees |
 
-Unused cells after each standard animation row's final used column must be fully transparent. All look-row cells are used.
+For newly generated v2 sheets, populate row 0, column 6 with the approved neutral pose. Existing v2 sheets may leave that cell transparent. All other unused cells after each standard animation row's final used column must be fully transparent. All look-row cells are used.
 
 `000` degrees means looking up / 12 o'clock. Neutral/front is the pointer deadzone and falls back to the normal idle animation.
 

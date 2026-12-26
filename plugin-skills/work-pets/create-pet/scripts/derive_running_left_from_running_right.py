@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from PIL import Image, ImageOps
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from extract_strip_frames import load_native_alpha_image
 
 RUNNING_FRAME_COUNT = 8
 
@@ -111,9 +115,8 @@ def main() -> None:
         raise SystemExit(f"{output} already exists; pass --force to replace it")
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(source) as image:
-        mirrored = mirror_strip_preserving_frame_order(image)
-        mirrored.save(output)
+    mirrored = mirror_strip_preserving_frame_order(load_native_alpha_image(source))
+    mirrored.save(output)
 
     left_job["status"] = "complete"
     left_job["source_path"] = manifest_relative(source, run_dir)

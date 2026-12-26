@@ -1,0 +1,5 @@
+interface:
+  display_name: "本科论文与报告润色"
+  short_description: "撰写或润色中文本科论文和课程报告时主动应用，保持自然清楚与事实准确"
+policy:
+  allow_implicit_invocation: true

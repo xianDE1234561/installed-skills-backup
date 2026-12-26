@@ -1,27 +1,49 @@
 <!--__INLINE_VISUALIZATION_FRAGMENT__-->
-<script src="https://unpkg.com/@floating-ui/core@1.7.3/dist/floating-ui.core.umd.min.js"></script>
-<script src="https://unpkg.com/@floating-ui/dom@1.7.4/dist/floating-ui.dom.umd.min.js"></script>
 <script>
 (() => {
-  if (window.FloatingUIDOM == null) {
-    return;
-  }
-  const { autoUpdate, computePosition, flip, offset, shift, size } =
-    window.FloatingUIDOM;
+  let positioningReady = window.FloatingUIDOM
+    ? Promise.resolve(window.FloatingUIDOM)
+    : null;
+  const loadScript = (src) => new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.onload = resolve;
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("Could not load tooltip positioning"));
+    };
+    document.head.appendChild(script);
+  });
+  const loadPositioning = async () => {
+    const domUrl = "https://unpkg.com/@floating-ui/dom@1.7.4/dist/floating-ui.dom.umd.min.js";
+    const preload = document.createElement("link");
+    preload.rel = "preload";
+    preload.as = "script";
+    preload.href = domUrl;
+    document.head.appendChild(preload);
+    try {
+      if (window.FloatingUICore == null) {
+        await loadScript("https://unpkg.com/@floating-ui/core@1.7.3/dist/floating-ui.core.umd.min.js");
+      }
+      await loadScript(domUrl);
+      return window.FloatingUIDOM;
+    } finally {
+      preload.remove();
+    }
+  };
+  const getPositioning = () => positioningReady ??= loadPositioning().catch((error) => {
+    positioningReady = null;
+    throw error;
+  });
   const tooltipPlacements = new Set(["top", "right", "bottom", "left"]);
   const tooltipId = `codex-visualization-tooltip-${
     window.crypto?.randomUUID?.() ?? Date.now().toString(36)
   }`;
   const tooltipGap = 5;
-  const hoverDelay = 700;
-  const skipDelay = 300;
   let activeTrigger = null;
-  let pendingTrigger = null;
   let tooltip = null;
-  let openTimeout = null;
   let autoUpdateCleanup = null;
   let positionRequest = 0;
-  let skipDelayUntil = 0;
   let lastPointerWasTouch = false;
   let pinnedByTouch = false;
 
@@ -68,15 +90,7 @@
       trigger.setAttribute("aria-describedby", [...ids].join(" "));
     }
   };
-  const clearOpenTimeout = () => {
-    if (openTimeout != null) {
-      window.clearTimeout(openTimeout);
-      openTimeout = null;
-    }
-    pendingTrigger = null;
-  };
-  const closeTooltip = (activateSkipDelay = true) => {
-    clearOpenTimeout();
+  const closeTooltip = () => {
     pinnedByTouch = false;
     positionRequest += 1;
     autoUpdateCleanup?.();
@@ -87,11 +101,8 @@
     setDescribedBy(activeTrigger, false);
     activeTrigger = null;
     tooltip?.remove();
-    if (activateSkipDelay) {
-      skipDelayUntil = Date.now() + skipDelay;
-    }
   };
-  const updatePosition = (trigger, floating) => {
+  const updatePosition = (trigger, floating, { computePosition, flip, offset, shift, size }) => {
     const request = ++positionRequest;
     void computePosition(trigger, floating, {
       middleware: [
@@ -125,7 +136,7 @@
       })
       .catch(() => {
         if (activeTrigger === trigger && request === positionRequest) {
-          closeTooltip(false);
+          closeTooltip();
         }
       });
   };
@@ -134,7 +145,6 @@
     if (!trigger.isConnected || content.length === 0) {
       return;
     }
-    clearOpenTimeout();
     if (activeTrigger === trigger) {
       return;
     }
@@ -146,33 +156,15 @@
     document.body.appendChild(floating);
     activeTrigger = trigger;
     setDescribedBy(trigger, true);
-    autoUpdateCleanup = autoUpdate(trigger, floating, () => {
-      updatePosition(trigger, floating);
+    const request = positionRequest;
+    void getPositioning().then((positioning) => {
+      if (request !== positionRequest || !trigger.isConnected) return;
+      autoUpdateCleanup = positioning.autoUpdate(trigger, floating, () => {
+        updatePosition(trigger, floating, positioning);
+      });
+    }).catch(() => {
+      if (request === positionRequest) closeTooltip();
     });
-  };
-  const requestOpen = (trigger, immediate = false) => {
-    if (
-      getContent(trigger).length === 0 ||
-      activeTrigger === trigger ||
-      pendingTrigger === trigger
-    ) {
-      return;
-    }
-    clearOpenTimeout();
-    pendingTrigger = trigger;
-    const delay =
-      immediate || activeTrigger != null || Date.now() < skipDelayUntil
-        ? 0
-        : hoverDelay;
-    if (delay === 0) {
-      openTooltip(trigger);
-      return;
-    }
-    openTimeout = window.setTimeout(() => {
-      openTimeout = null;
-      pendingTrigger = null;
-      openTooltip(trigger);
-    }, delay);
   };
   const handlePointerOpen = (event) => {
     if (event.pointerType === "touch") {
@@ -182,7 +174,7 @@
     if (trigger == null || containsTarget(trigger, event.relatedTarget)) {
       return;
     }
-    requestOpen(trigger);
+    openTooltip(trigger);
   };
   const handlePointer = (event) => {
     lastPointerWasTouch =
@@ -210,7 +202,7 @@
     pinnedByTouch = activeTrigger === trigger;
     window.setTimeout(() => {
       if (activeTrigger === trigger && !trigger.isConnected) {
-        closeTooltip(false);
+        closeTooltip();
       }
     }, 0);
   };
@@ -222,14 +214,14 @@
     if (trigger == null || containsTarget(trigger, event.relatedTarget)) {
       return;
     }
-    if (activeTrigger === trigger || pendingTrigger === trigger) {
+    if (activeTrigger === trigger) {
       closeTooltip();
     }
   };
   const handleFocusIn = (event) => {
     const trigger = getTrigger(event);
     if (trigger?.matches(":focus-visible")) {
-      requestOpen(trigger, true);
+      openTooltip(trigger);
     }
   };
   const handleKeyDown = (event) => {
@@ -240,7 +232,7 @@
   const handleContextMenu = (event) => {
     lastPointerWasTouch = false;
     const trigger = getTrigger(event);
-    if (activeTrigger === trigger || pendingTrigger === trigger) {
+    if (activeTrigger === trigger) {
       closeTooltip();
     }
   };
@@ -262,17 +254,81 @@
     handledEvents.add(event);
     handlers[event.type](event);
   };
-  const discoverRoots = (node) => {
-    if (node.shadowRoot) listen(node.shadowRoot);
-    for (const element of node.querySelectorAll("*")) {
-      if (element.shadowRoot) listen(element.shadowRoot);
+  // Pinned Plot versions center plain text on dots, even when it covers
+  // the whole mark. Match by position because Plot sorts dots by radius.
+  const placePointLabels = (group) => {
+    const dots = group.previousElementSibling;
+    if (
+      !dots?.matches('g[aria-label="dot"]') ||
+      group.getAttribute("transform") !== dots.getAttribute("transform") ||
+      getComputedStyle(group).textAnchor !== "middle"
+    ) return;
+
+    const radii = new Map();
+    for (const dot of dots.querySelectorAll("circle")) {
+      const center = `translate(${dot.getAttribute("cx")},${dot.getAttribute("cy")})`;
+      radii.set(center, Math.max(radii.get(center) ?? 0, dot.r.baseVal.value));
     }
+    // Plot uses 0.32em for a single, vertically centered line. Keep other
+    // alignments and labels that fit, and measure all labels before moving any.
+    const offsets = [];
+    for (const label of group.querySelectorAll('text[y="0.32em"]:not([dy])')) {
+      const r = radii.get(label.getAttribute("transform"));
+      if (!r) continue;
+      const box = label.getBBox();
+      if (!box.width || Math.hypot(box.width, box.height) <= 2 * r) continue;
+      const clearance = r + 3;
+      const y = label.transform.baseVal.getItem(0).matrix.f;
+      const top = y >= clearance + box.height
+        ? -clearance - box.height
+        : clearance;
+      offsets.push([label, top - box.y]);
+    }
+    for (const [label, offset] of offsets) {
+      label.setAttribute("dy", offset);
+      label.classList.add("viz-point-label");
+    }
+  };
+  const discover = (element) => {
+    if (element.shadowRoot) listen(element.shadowRoot);
+    if (element.hasAttribute("data-plot-auto-ink")) placePointLabels(element);
+    // A guide alone identifies the selected value on a single trend line.
+    if (element.matches('g[aria-label="line"] > path:only-child')) {
+      const plot = element.parentElement.parentElement;
+      if (
+        plot?.querySelector(':scope > g[aria-label="dot"]') &&
+        plot.querySelectorAll(':scope > g:is([aria-label="line"], [aria-label="area"])')
+          .length === 1
+      ) plot.classList.add("viz-scatter-trend");
+    }
+    if (element.matches('.viz-scatter-trend > g > line[data-plot-highlight="guide"]')) {
+      // Paint the guide behind the dots so it doesn't bisect them.
+      const group = element.parentElement;
+      const dots = group.parentElement.querySelector(':scope > g[aria-label="dot"]');
+      if (dots?.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        dots.before(group);
+      }
+    }
+    if (!positioningReady && element.hasAttribute("data-tooltip")) {
+      // Start loading before the first hover. openTooltip retries on failure.
+      void getPositioning().catch(() => {});
+    }
+  };
+  const discoverRoots = (node) => {
+    if (node.nodeType === Node.ELEMENT_NODE) discover(node);
+    for (const element of node.querySelectorAll("*")) discover(element);
   };
   const listen = (root) => {
     if (roots.has(root)) return;
     for (const type of Object.keys(handlers)) root.addEventListener(type, handleEvent);
     const observer = new window.MutationObserver((records) => {
-      for (const { addedNodes } of records) {
+      for (const { type, target, addedNodes } of records) {
+        // A filter can change a metric while its Info button keeps focus.
+        if (type === "attributes" && target === activeTrigger) {
+          const content = getContent(activeTrigger);
+          if (content) getTooltip().textContent = content;
+          else closeTooltip();
+        }
         for (const node of addedNodes) {
           if (node.nodeType === Node.ELEMENT_NODE) discoverRoots(node);
         }
@@ -283,9 +339,9 @@
           roots.delete(root);
         }
       }
-      if (activeTrigger && !activeTrigger.isConnected) closeTooltip(false);
+      if (activeTrigger && !activeTrigger.isConnected) closeTooltip();
     });
-    observer.observe(root, { childList: true, subtree: true });
+    observer.observe(root, { childList: true, subtree: true, attributeFilter: ["data-tooltip"] });
     roots.set(root, () => {
       observer.disconnect();
       for (const type of Object.keys(handlers)) root.removeEventListener(type, handleEvent);
@@ -293,7 +349,7 @@
     discoverRoots(root);
   };
   const destroy = () => {
-    closeTooltip(false);
+    closeTooltip();
     lastPointerWasTouch = false;
     for (const cleanup of roots.values()) cleanup();
     roots.clear();
@@ -302,7 +358,10 @@
 
   // Events between children of one shadow root never reach the document.
   listen(document);
-  window.addEventListener("pagehide", destroy, { once: true });
+  // Back/forward cache restores this same document with its current listeners.
+  window.addEventListener("pagehide", (event) => {
+    if (!event.persisted) destroy();
+  });
 })();
 </script>
 <script id="codex-visualization-tabs">
@@ -366,10 +425,11 @@
   }
   document.addEventListener("click", interact);
   document.addEventListener("keydown", interact);
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return;
     document.removeEventListener("click", interact);
     document.removeEventListener("keydown", interact);
-  }, { once: true });
+  });
 })();
 </script>
 <script id="codex-visualization-carousel">
@@ -552,17 +612,14 @@
       document.addEventListener("pointerup", endPointerSelection);
       document.addEventListener("pointercancel", endPointerSelection);
       window.addEventListener("blur", endPointerSelection);
-      window.addEventListener(
-        "pagehide",
-        () => {
-          document.removeEventListener("pointerdown", dismiss);
-          document.removeEventListener("pointerup", endPointerSelection);
-          document.removeEventListener("pointercancel", endPointerSelection);
-          window.removeEventListener("blur", endPointerSelection);
-          window.removeEventListener("resize", sizePicker);
-        },
-        { once: true },
-      );
+      window.addEventListener("pagehide", (event) => {
+        if (event.persisted) return;
+        document.removeEventListener("pointerdown", dismiss);
+        document.removeEventListener("pointerup", endPointerSelection);
+        document.removeEventListener("pointercancel", endPointerSelection);
+        window.removeEventListener("blur", endPointerSelection);
+        window.removeEventListener("resize", sizePicker);
+      });
       root.append(controls, status);
       select(0);
     }

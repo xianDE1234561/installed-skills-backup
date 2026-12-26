@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="@@THEME@@">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@@TITLE@@ · 中英对照稿</title>
+<style>
+@@THEME_CSS@@
+:root { color-scheme: light; color: var(--ink); font: 11pt/1.48 var(--chinese); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--print-surround); }
+.page { width: 210mm; height: 297mm; padding: 16mm 15mm 12mm; margin: 7mm auto;
+  display: flex; flex-direction: column; background: var(--paper); box-shadow: 0 2px 12px var(--shell-shadow); }
+.page > * { flex-shrink: 0; }
+h1, h2, p { margin: 0; overflow-wrap: anywhere; }
+h1 { font: 700 25pt/1.22 var(--heading); margin-bottom: 7mm; }
+h2 { color: var(--accent); font-size: 13pt; margin: 4mm 0 2mm; }
+.cover-heading { border-top: 2pt solid var(--accent); padding-top: 5mm; color: var(--accent); }
+.cover-title-with-subtitle { margin-bottom: 2mm; }
+.cover-subtitle { margin-bottom: 7mm; color: var(--muted); font: 14pt/1.3 var(--english); }
+.collection { color: var(--accent); font-size: 10pt; font-weight: 700; margin-bottom: 2mm; }
+.translation-title { display: block; color: var(--muted); font-size: 10pt; font-weight: normal; }
+.details { margin: 0 0 5mm; }
+.details p { margin: 1mm 0; }
+.toc { list-style: none; margin: 0; padding: 0; }
+.toc li { border-bottom: 1px solid var(--rule); padding: 1.1mm 0; overflow-wrap: anywhere; }
+.toc-dense { font-size: 9.5pt; line-height: 1.38; }
+.toc-dense li { padding: .6mm 0; }
+.toc a { color: var(--accent); text-decoration: none; }
+.toc a:hover, .toc a:focus-visible { text-decoration: underline; }
+.time { font-family: var(--timecode); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.row { padding: 1.4mm 0 2.4mm; border-bottom: 1px solid var(--rule); }
+.row .time { font-size: 8pt; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 5mm; }
+.pair > p { white-space: pre-wrap; }
+.pair [lang="en"] { font-family: var(--english); }
+sup { color: var(--accent); font-size: 8pt; padding-left: .6mm; }
+.foot { margin-top: auto; color: var(--note-ink); }
+.foot:not(:empty) { border-top: 1px solid var(--rule-strong); padding-top: 2mm; font-size: 8.8pt; }
+.foot p { margin: 0 0 .7mm; white-space: pre-wrap; }
+.foot .note-number { color: var(--accent); font-weight: 700; }
+.page-number { padding-top: 2mm; text-align: right; color: var(--muted); font: 8pt/1.48 var(--timecode); }
+@page { size: A4; margin: 0; }
+@media print {
+  body { background: white; }
+  .page { margin: 0; box-shadow: none; break-after: page; print-color-adjust: exact; }
+  .page:last-child { break-after: auto; }
+}
+</style>
+<main id="book"></main>
+<script id="master" type="application/json">@@DATA@@</script>
+<script>
+const data = JSON.parse(document.getElementById('master').textContent);
+const book = document.getElementById('book');
+const sections = new Map(data.sections.map((item, index) => [item.id, {...item, index}]));
+const make = (tag, text = '', cls = '') => {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  element.className = cls;
+  return element;
+};
+function clock(ms) {
+  const seconds = Math.floor(ms / 1000);
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  const ss = String(seconds % 60).padStart(2, '0');
+  const hh = Math.floor(seconds / 3600);
+  return hh ? String(hh).padStart(2, '0') + ':' + mm + ':' + ss : mm + ':' + ss;
+}
+function page() {
+  const paper = make('section', '', 'page');
+  const body = make('div');
+  const foot = make('footer', '', 'foot');
+  const number = make('div', String(book.childElementCount + 1), 'page-number');
+  paper.append(body, foot, number);
+  book.append(paper);
+  return {paper, body, foot, number};
+}
+function fits({paper, body, foot, number}) {
+  const style = getComputedStyle(paper);
+  const available = paper.getBoundingClientRect().height -
+    parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  const height = [body, foot, number].reduce((sum, node) => sum + node.getBoundingClientRect().height, 0);
+  return height <= available - .5;
+}
+function tocPage(first) {
+  const current = page();
+  if (first) {
+    current.body.classList.add('cover-heading');
+    if (data.collection) current.body.append(make('p', data.collection, 'collection'));
+    const title = make('h1', data.cover_title || data.title, data.cover_subtitle ? 'cover-title-with-subtitle' : '');
+    current.body.append(title);
+    if (data.cover_subtitle) {
+      const subtitle = make('p', data.cover_subtitle, 'cover-subtitle');
+      subtitle.lang = 'en';
+      current.body.append(subtitle);
+    }
+    const details = make('div', '', 'details');
+    for (const [label, value] of data.details) details.append(make('p', label + '　' + value));
+    details.append(make('p', '左栏原文，右栏译文。画面批注排在对应正文所在页的页脚。'));
+    current.body.append(details);
+  }
+  const list = make('ul', '', 'toc');
+  if (sections.size >= 18) list.classList.add('toc-dense');
+  current.body.append(make('h2', '目录'), list);
+  if (!fits(current)) throw Error('封面信息超出 A4 页');
+  return [current, list];
+}
+function placeRow(current, heading, row, notes) {
+  current.body.append(...(heading ? [heading, row] : [row]));
+  current.foot.append(...notes);
+  if (fits(current)) return true;
+  if (heading) heading.remove();
+  row.remove();
+  for (const note of notes) note.remove();
+  return false;
+}
+function paginate() {
+  let [current, list] = tocPage(true);
+  for (const section of sections.values()) {
+    const link = make('a');
+    link.append(make('span', clock(section.start_ms), 'time'),
+                document.createTextNode('　' + section.zh + ' · ' + section.en));
+    link.href = '#section-' + section.index;
+    const item = make('li');
+    item.append(link);
+    list.append(item);
+    if (!fits(current)) {
+      item.remove();
+      [current, list] = tocPage(false);
+      list.append(item);
+      if (!fits(current)) throw Error('单条目录超出 A4 页');
+    }
+  }
+  current = page();
+  let active = null;
+  for (const paragraph of data.paragraphs) {
+    let heading = null;
+    if (active !== paragraph.section) {
+      active = paragraph.section;
+      const section = sections.get(active);
+      heading = make('h2', section.zh);
+      heading.id = 'section-' + section.index;
+      heading.append(make('span', section.en + ' · ' + clock(section.start_ms), 'translation-title'));
+    }
+    paragraph.parts.forEach((part, index) => {
+      const row = make('article', '', 'row');
+      row.dataset.paragraph = paragraph.id;
+      const pair = make('div', '', 'pair');
+      const en = make('p', part.en);
+      en.lang = 'en';
+      const zh = make('p', part.zh);
+      pair.append(en, zh);
+      row.append(make('div', clock(paragraph.range_ms[0]) + (index ? ' · 续' : ''), 'time'), pair);
+      const notes = (part.note_numbers || []).map(number => {
+        const note = data.notes[number];
+        const marker = make('sup', String(number));
+        marker.dataset.note = number;
+        zh.append(marker);
+        const footnote = make('p');
+        footnote.append(make('span', '〔' + number, 'note-number'),
+                        document.createTextNode(' · '),
+                        make('span', clock(note.at_ms), 'time'),
+                        document.createTextNode(' · ' + note.text + '〕'));
+        footnote.dataset.footnote = number;
+        return footnote;
+      });
+      if (!placeRow(current, heading, row, notes)) {
+        if (!current.body.childElementCount) current.paper.remove();
+        current = page();
+        if (!placeRow(current, heading, row, notes)) {
+          throw Error(paragraph.id + ' 的第 ' + (index + 1) + ' 组双语正文及脚注超出一页，请在对应句界拆成多组 parts');
+        }
+      }
+      heading = null;
+    });
+  }
+  document.documentElement.dataset.pageCount = book.childElementCount;
+}
+document.fonts.ready.then(paginate).catch(error => {
+  document.documentElement.dataset.paginationError = error.message;
+});
+</script>
+</html>

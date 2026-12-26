@@ -32,7 +32,7 @@ pdftoppm -png "$OUTDIR/$BASENAME.pdf" "$OUTDIR/$BASENAME"
 
 ## Success criteria
 - PNGs exist for each page
-- Spot-check page count and representative pages
+- Confirm the page count. For final delivery, complete the [every-page inspection](../SKILL.md#review-and-delivery).
 
 **Note:** LibreOffice sometimes prints scary-looking stderr (e.g., `error : Unknown IO error`) even when output is correct. Treat the conversion as successful if the PNGs exist and look correct (and if you used `--emit_pdf`, the PDF exists and is non-empty).
 
@@ -49,6 +49,8 @@ pdftoppm -png "$OUTDIR/$BASENAME.pdf" "$OUTDIR/$BASENAME"
 - **Multi-section docs** can have different page sizes/orientations; DPI is computed from the first section by default. If some pages look scaled oddly, use `--dpi` to override.
 
 ## Delivery checklist
-- Final DOCX is clean (no internal citation tokens, no placeholder text)
+- Remove internal citation tokens and leftover drafting placeholders. Preserve fields the reader is meant to fill or sign.
+- Search the final DOCX for open items and review bracketed text in context. Keep legitimate citations and fields the recipient is expected to complete.
+- Inspect the last two rendered pages together. Preserve intentional endings requested by the brief or template, and check the actual Word pagination when available.
 - Final render looks correct on all pages
 - `/mnt/data` contains only final outputs (unless user asked for intermediates)

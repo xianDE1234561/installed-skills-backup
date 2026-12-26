@@ -18,7 +18,7 @@ For hosting-only changes, use the relevant native Sites tool and confirm its ret
 Default to a new Site unless a specific existing Site is identified.
 
 - **Existing hosted Site:** retain its `project_id` and audience, call `get_site` and `create_source_repository_write_credential`, and open with the [source helper](#source-helper) before editing. Omit `archivePath`; use an empty directory when source is missing, then the returned `checkout_path`.
-- **New Site:** use an empty project subdirectory in the task's workspace, normally `/workspace/sites/<slug>` in managed Linux. Default simple pages and browser-local interactions to buildless HTML/JS; use the supplied Vinext starter for server behavior. Preserve retained templates.
+- **New Site:** create a unique, new empty project subdirectory in the task's workspace, normally `/workspace/sites/<slug>` in managed Linux. Default simple pages and browser-local interactions to buildless HTML/JS; use the supplied Vinext starter for server behavior. If the user requests another framework or implementation, or the task specifies a template to reuse, skip the Vinext starter and build directly with that choice. For hosting, follow the minimum deploy format under [Hosting manifest](#hosting-manifest).
 - **Local-only:** use the available checkout; skip registration, source synchronization, and publication.
 
 ### 2. Prepare and launch
@@ -33,10 +33,10 @@ This copies the starter and configures ignored checkout-local state. Helpers sel
 
 For a retained template, add `--template-source <absolute-sanitized-source-directory>`; exclude Site identity, Git metadata, credentials, and runtime data. For explicitly requested Worker ESM, add `--starter worker-esm` and follow [its README](templates/worker-esm-starter/README.md). Use [Troubleshooting](references/troubleshooting.md#project-configuration) for profile repair or static-to-Worker migration.
 
-After minimal setup, launch registration for new hosted work in a retained execution cell when available. Native `create_site` creates a private, unpublished Site and returns its ID and source credential. Registration includes immediately persisting that ID when the call returns:
+After minimal setup, launch registration for new hosted work in a retained execution cell when available. Native `create_site` creates a private, unpublished Site and returns its ID and source credential. Immediately persist the ID when it returns. For static Sites, include `--static-directory` when known to set both fields at once; omit it for Worker builds. For buildless HTML/JS, run:
 
 ```text
-node <plugin-root>/scripts/set-project-id.mjs --project-id <returned-id>
+node <plugin-root>/scripts/set-project-id.mjs --project-id <returned-id> --static-directory dist
 ```
 
 Reuse an existing ID or registration attempt; resolve uncertain creation before retrying. For app integrations, first read [discovery and declarations](references/app-integrations.md#discover-and-declare).
@@ -55,11 +55,11 @@ Start required image search or generation when its brief is clear, alongside ind
 
 ### 3. Implement
 
-Write application files while setup runs. For hosted work, await persisted Site identity before manifest edits or source synchronization. Await installed dependencies before commands that need them.
+Write application files while setup runs. For hosted work, await persisted Site identity before further manifest edits or source synchronization. Await installed dependencies before commands that need them.
 
 Implement the requested experience in one focused pass; revise for observed failures or unmet requirements. Replace starter title and description and remove temporary `codex-preview` metadata during implementation. Integrate required assets and complete the requested behavior before publishing.
 
-When `SITES_MANAGED_LINUX_CONTAINER=1`, preview is internal QA. Start it only when the task needs browser QA and `$control-browser` is available. If `$control-browser` is unavailable, skip browser QA: do not start a preview server, install a browser, or improvise another browser-control path.
+When `SITES_MANAGED_LINUX_CONTAINER=1`, preview is internal QA. Start it only when the task needs browser QA and `cua_repl.js` is available. If `cua_repl.js` is unavailable, skip browser QA: do not start a preview server, install a browser, or improvise another browser-control path.
 
 When `SITES_MANAGED_LINUX_CONTAINER` is not `1`, use local preview. In visible tasks with user-facing preview support, show the first recognizable version once it serves successfully and keep it current. Background tasks skip user-facing handoff.
 
@@ -82,11 +82,16 @@ The tracked `.openai/hosting.json` declares Site identity and deployment configu
 
 | Field | Contract |
 | --- | --- |
-| `project_id` | Persist with `set-project-id.mjs`; preserve on updates. |
+| `project_id` | Persist with `set-project-id.mjs` on creation; preserve on updates. |
 | `static` | Object with `directory`: `dist`, `dist/client`, `out`, `build`, or `.output/public`. Omit for Worker builds. |
 | `d1`, `r2` | [Storage bindings](references/storage.md#bindings); leave unused bindings `null`. |
 | `capabilities` | Declare [a Site MCP server](references/site-mcp-server.md#build-the-server) when needed. |
 | `plugins`, `connectors` | [App integration declarations](references/app-integrations.md#discover-and-declare). |
+
+A deployable Site needs `.openai/hosting.json` with its `project_id` and one of these build outputs:
+
+- **Static:** Set `static.directory` to a supported directory listed above. It must contain `index.html` and the assets the page uses.
+- **Server-backed:** Omit `static`. Build a Cloudflare Worker ES module at `dist/server/index.js` that default-exports an object with a `fetch` handler.
 
 Preserve existing fields. Edit the source manifest; build helpers emit Worker deployment metadata.
 
@@ -96,7 +101,7 @@ Buildless HTML/JS uses `commands: []` when no checks remain. Framework projects,
 
 #### Source helper
 
-Use the credential from registration or `create_source_repository_write_credential` for the same Site:
+Use the repository access from registration or `create_source_repository_write_credential` for the same Site. If `auth_mode` is `work_proxy`, it contains no token. Use the same helper or ordinary Git with `remote_url`; Work supplies authentication outside the executor. If Git reports expired access, call `create_source_repository_write_credential` again. Do not configure a token or authentication header for this mode.
 
 ```text
 node <plugin-root>/scripts/site-workflow.mjs --project-id <project_id>
@@ -142,6 +147,14 @@ Read applicable guidance before choosing content and structure. Select by the ex
 | --- | --- |
 | [Presentation-led sites](references/design/presentation-led.md) | New websites primarily meant to introduce, explain, persuade, or showcase: landing pages, marketing sites, portfolios, and interactive presentation sites. |
 
+### Typography and visual style
+- Use at least 16px for body text. Default to at least 14px for labels and other regularly used text, including task-critical dates and statuses. Reserve 12–13px for secondary metadata and avoid smaller text. Prefer `rem` and respect browser font settings.
+- Avoid washed-out palettes and beige backgrounds unless they fit the user’s references, requirements, or existing brand.
+- Use status dots sparingly and only to convey meaningful state.
+- Do not use arrows on buttons or links. Replace the default arrow on native `<select>` controls with an inset chevron.
+- Avoid figure numbers and decorative numbering.
+- For standalone games, use the whole page as the game screen, including the controls.
+
 ## Capabilities
 
 Choose capabilities from the requested behavior and preserve those an existing Site uses. This is a reference index, not a checklist of features to add. Read only the relevant pages.
@@ -155,4 +168,4 @@ Choose capabilities from the requested behavior and preserve those an existing S
 | [Browser agent support (WebMCP)](references/browser-agent-support.md) | Optionally make the page's actions easier for browser agents to use. |
 | [Scheduled updates](references/recurring-updates.md) | Update a published Site while it is closed, using an unattended data path and a linked automation. |
 
-Hosted server code runs in Cloudflare Workers, with 128 MB per isolate and HTTP-based external connections; raw TCP is unavailable. Preserve the starter's `sites()` build integration. Capability references specify any required manifest declarations; not every feature is a `capabilities` entry.
+Hosted server code runs in Cloudflare Workers, with 128 MB per isolate and HTTP-based external connections; raw TCP is unavailable. When using the Vinext starter, preserve its `sites()` build integration. Capability references specify any required manifest declarations; not every feature is a `capabilities` entry.

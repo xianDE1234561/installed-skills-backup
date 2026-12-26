@@ -1,35 +1,9 @@
 # Installed Skills Backup
 
-Backup of local Codex and agent skills, plus the plugin skill sources exposed in the current session. This repository is currently **public**.
+2026-12-26 的技能备份包含 135 个技能入口（131 个不同名称）和 2,669 个资源文件。Codex 目录有 99 个入口，Agent 目录有 5 个，当前会话的插件有 31 个。PPT Master 的模板与素材库单独安装。
 
-## Latest snapshot: 2026-10-12
+[分类目录](./SKILLS目录.md) · [恢复说明](./RESTORE.md) · [逐文件校验清单](./manifest.json)
 
-- 40 skills, 606 files, 4,793,613 bytes before compression.
-- [Download the complete ZIP](./snapshots/2026-10-12/installed-skills-backup-20261012.zip).
-- [ZIP SHA-256](./snapshots/2026-10-12/SHA256SUMS.txt).
-- Each exported file is sanitized; the manifest records SHA-256 of the public export. ZIP CRC and every archived file's SHA-256 were also verified.
-- A scan for common GitHub/OpenAI/AWS token formats, private-key headers and sensitive filenames found no matches. This is a pattern scan, not a comprehensive security audit.
+[下载 ZIP](./snapshots/2026-12-26/installed-skills-backup-20261226.zip) · [SHA-256](./snapshots/2026-12-26/SHA256SUMS.txt)
 
-## Repository layout
-
-| Path | Contents |
-| --- | --- |
-| [codex-skills/](./codex-skills/) | Current local Codex skills, including `.system`. |
-| [agents-skills/](./agents-skills/) | Current local agent skills. |
-| [plugin-skills/](./plugin-skills/) | Current session's plugin skill resources, grouped by plugin. |
-| [manifest.json](./manifest.json) | Source locations, file sizes and SHA-256 hashes. |
-| [skill-index.json](./skill-index.json) | Skill names, categories and relative paths. |
-| [snapshots/](./snapshots/) | Dated archives; older snapshots are retained. |
-
-## Restore
-
-1. Download the dated ZIP and verify it against `SHA256SUMS.txt`.
-2. Extract it to a temporary directory. Back up existing installations before replacing files.
-3. Restore `codex-skills` to your Codex skills directory and `agents-skills` to your agent skills directory. The source locations in `manifest.json` use portable placeholders.
-4. Plugin skills here are source backups. Install the corresponding plugins through the app to restore their runtimes and connected tools. Copying these resources alone does not restore plugin services or account connections.
-
-Generated caches (`__pycache__`, `.pyc`), dependency directories and Git metadata are excluded. Plugin runtimes, account credentials, app settings and unrelated user data are outside this backup's scope. Old public Git history was replaced to remove personal commit identities and paths. Dated archives are retained in sanitized form.
-
-## Public-export privacy
-
-Personal machine usernames, phone-based email addresses and document author metadata are removed. Generated caches are excluded from dated archives as well. Use an anonymous Git author identity for future backups; never publish a raw local manifest or ZIP without sanitizing it. The backup covers skill resources, not personal account credentials. Third-party license attribution and clearly fictional documentation examples are retained.
+历史归档位于 snapshots，按日期查找。最新源文件保存在 codex-skills、agents-skills 和 plugin-skills 下。

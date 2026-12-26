@@ -24,7 +24,10 @@ document presets do not replace the template's visual system.
    when the slot contract permits it; never invent facts to fill space.
 3. Edit the copied source elements in place. Preserve untouched sections,
    styles, numbering, relationships, headers, footers, images, tables, and
-   page furniture.
+   page furniture. Preserve directly applied character formatting (`w:rPr`) as
+   well as paragraph properties (`w:pPr`) when replacing text. Use the
+   [format-preserving replacement helper](tasks/create_edit.md#preserve-template-formatting-when-replacing-text)
+   for plain-text spans; do not delete all runs and recreate unformatted text.
 4. Reuse the source's real styles and components. When content exceeds a slot,
    shorten it, use another documented source pattern, or add a cloned pattern
    that `artifact.md` permits. Do not silently shrink text or overlay a second

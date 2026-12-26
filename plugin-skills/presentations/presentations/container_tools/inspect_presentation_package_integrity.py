@@ -620,6 +620,10 @@ def inspect_presentation_package(path: str | Path) -> dict[str, Any]:
                 else {}
             )
             for item in _descendants(root):
+                if (item.uri, item.local) == (A, "prstGeom"):
+                    # PowerPoint can discard slide contents when repairing a missing preset.
+                    if not (item.attribute("prst") or "").strip():
+                        findings.append(_finding("drawing_preset_geometry_missing_prst", part))
                 for (namespace, attribute), relationship_id in item.attributes.items():
                     if namespace != R or attribute not in REL_ATTRIBUTES:
                         continue

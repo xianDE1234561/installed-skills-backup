@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Exact Word table geometry helpers for python-docx.
 
-python-docx can set visible table widths, but consistent Word/LibreOffice/
-Google Docs rendering requires the same width to be present in three OOXML
-places:
+python-docx can set visible table widths, but consistent Word/LibreOffice
+rendering requires coordinating the following OOXML properties:
 - table width: w:tblPr/w:tblW
 - table indent: w:tblPr/w:tblInd
 - grid columns: w:tblGrid/w:gridCol

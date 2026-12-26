@@ -14,8 +14,10 @@ import io
 import json
 import os
 import posixpath
+import re
 import sys
 import tempfile
+import textwrap
 import zipfile
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
@@ -31,6 +33,7 @@ except ImportError as error:  # pragma: no cover: fail closed on unsupported run
     ) from error
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 GATE_PATH = HERE / "native_quantitative_chart_gate.py"
 SPEC = importlib.util.spec_from_file_location("literal_chart_snapshot_gate", GATE_PATH)
 if SPEC is None or SPEC.loader is None:
@@ -60,6 +63,10 @@ CHART_MIME = GATE.CHART_CONTENT_TYPE
 
 class SnapshotError(ValueError):
     """Source-safe unsupported chart lineage or invalid native data."""
+
+
+class NoLiteralChartsError(SnapshotError):
+    """The adapter found no chart requiring a new workbook."""
 
 
 def _require(value: bool, message: str) -> None:
@@ -231,8 +238,8 @@ def _replace_literal(
     parent.replace(element, reference)
 
 
-def _inline_cell(parent: etree._Element, coordinate: str, text: str) -> None:
-    cell = etree.SubElement(parent, _q(X, "c"), r=coordinate, t="inlineStr")
+def _inline_cell(parent: etree._Element, coordinate: str, text: str, style: int = 0) -> None:
+    cell = etree.SubElement(parent, _q(X, "c"), r=coordinate, t="inlineStr", s=str(style))
     inline = etree.SubElement(cell, _q(X, "is"))
     item = etree.SubElement(inline, _q(X, "t"))
     if text != text.strip():
@@ -241,17 +248,71 @@ def _inline_cell(parent: etree._Element, coordinate: str, text: str) -> None:
     item.text = text
 
 
-def _numeric_cell(parent: etree._Element, coordinate: str, value: str) -> None:
-    cell = etree.SubElement(parent, _q(X, "c"), r=coordinate)
+def _numeric_cell(parent: etree._Element, coordinate: str, value: str, style: int = 0) -> None:
+    cell = etree.SubElement(parent, _q(X, "c"), r=coordinate, s=str(style))
     etree.SubElement(cell, _q(X, "v")).text = _numeric(value)
 
 
-def _workbook(series: list[dict[str, Any]]) -> bytes:
+def _worksheet_number_format(code: str, values: list[str]) -> str:
+    # Only reuse simple numeric formats we can interpret. Keep enough optional
+    # decimals for the actual data, even when a chart label rounds the value.
+    match = re.fullmatch(r'((?:#,##)?0)(?:\.([0#]{1,15}))?(%|"[x×]")?', code)
+    if not match:
+        return "General"
+    places = max(-Decimal(v).normalize().as_tuple().exponent for v in values)
+    suffix = match[3] or ""
+    places -= 2 if suffix == "%" else 0
+    if places > 15:
+        return "General"
+    fraction = (match[2] or "").ljust(max(0, places), "#")
+    return match[1] + ("." + fraction if fraction else "") + suffix
+
+
+def _workbook_styles(formats: list[str], font_family: str) -> etree._Element:
+    styles = etree.fromstring(f'''<styleSheet xmlns="{X}">
+      <numFmts count="0"/>
+      <fonts count="2"><font><sz val="11"/><name/></font><font><b/><sz val="11"/><name/></font></fonts>
+      <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE6EFF2"/><bgColor indexed="64"/></patternFill></fill></fills>
+      <borders count="1"><border/></borders>
+      <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+      <cellXfs count="3">
+        <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf>
+        <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" horizontal="center" wrapText="1"/></xf>
+        <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+      </cellXfs>
+      <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+    </styleSheet>'''.encode())
+    for name in styles.findall(f"./{{{X}}}fonts/{{{X}}}font/{{{X}}}name"):
+        name.set("val", font_family)
+    numbers = styles.find(_q(X, "numFmts"))
+    xfs = styles.find(_q(X, "cellXfs"))
+    for i, code in enumerate(formats, 164):
+        etree.SubElement(numbers, _q(X, "numFmt"), numFmtId=str(i), formatCode=code)
+        xf = deepcopy(xfs[0])
+        xf.set("numFmtId", str(i))
+        xf.set("applyNumberFormat", "1")
+        xfs.append(xf)
+    numbers.set("count", str(len(numbers)))
+    xfs.set("count", str(len(xfs)))
+    return styles
+
+
+def _workbook(series: list[dict[str, Any]], source: str, font_family: str) -> bytes:
     width = len(series) * 2
     height = max(len(item["categories"]) for item in series) + 1
-    _require(height <= 1_048_576, "Chart snapshot exceeds Excel's bounded row capacity")
+    note_row = height + 2
+    _require(note_row <= 1_048_576, "Chart snapshot exceeds Excel's bounded row capacity")
     worksheet = etree.Element(_q(X, "worksheet"), nsmap={None: X})
-    etree.SubElement(worksheet, _q(X, "dimension"), ref=f"A1:{_column(width)}{height}")
+    etree.SubElement(worksheet, _q(X, "dimension"), ref=f"A1:{_column(width)}{note_row}")
+    cols = etree.SubElement(worksheet, _q(X, "cols"))
+    widths = []
+    for item in series:
+        widths.extend((min(45, max(15, 2 + max(map(len, item["categories"])))),
+                       min(45, max(17, 2 + len(item["name"])))))
+    for col, size in enumerate(widths, 1):
+        etree.SubElement(cols, _q(X, "col"), min=str(col), max=str(col), width=str(size), customWidth="1")
+    formats = sorted({item["number_format"] for item in series} - {"General"})
+    number_styles = {code: i for i, code in enumerate(formats, 3)}
     sheet_data = etree.SubElement(worksheet, _q(X, "sheetData"))
     for row_number in range(1, height + 1):
         row = etree.SubElement(sheet_data, _q(X, "row"), r=str(row_number))
@@ -259,8 +320,8 @@ def _workbook(series: list[dict[str, Any]]) -> bytes:
             category_column = _column(ordinal * 2 + 1)
             value_column = _column(ordinal * 2 + 2)
             if row_number == 1:
-                _inline_cell(row, f"{category_column}1", "X" if item["scatter"] else "Category")
-                _inline_cell(row, f"{value_column}1", item["name"])
+                _inline_cell(row, f"{category_column}1", "X" if item["scatter"] else "Category", 1)
+                _inline_cell(row, f"{value_column}1", item["name"], 1)
                 continue
             index = row_number - 2
             if index >= len(item["categories"]):
@@ -270,7 +331,17 @@ def _workbook(series: list[dict[str, Any]]) -> bytes:
                 _numeric_cell(row, f"{category_column}{row_number}", category)
             else:
                 _inline_cell(row, f"{category_column}{row_number}", category)
-            _numeric_cell(row, f"{value_column}{row_number}", item["values"][index])
+            _numeric_cell(row, f"{value_column}{row_number}", item["values"][index],
+                          number_styles.get(item["number_format"], 0))
+
+    note = f"Source: {source}"
+    note_width = sum(widths)
+    note_lines = sum(max(1, len(textwrap.wrap(line, width=note_width - 2))) for line in note.splitlines())
+    row = etree.SubElement(sheet_data, _q(X, "row"), r=str(note_row),
+                           ht=str(min(409, 16 * note_lines + 5)), customHeight="1")
+    _inline_cell(row, f"A{note_row}", note, 2)
+    merges = etree.SubElement(worksheet, _q(X, "mergeCells"), count="1")
+    etree.SubElement(merges, _q(X, "mergeCell"), ref=f"A{note_row}:{_column(width)}{note_row}")
 
     workbook = etree.Element(_q(X, "workbook"), nsmap={None: X, "r": R})
     sheets = etree.SubElement(workbook, _q(X, "sheets"))
@@ -293,6 +364,10 @@ def _workbook(series: list[dict[str, Any]]) -> bytes:
         Target="worksheets/sheet1.xml",
     )
     types = etree.Element(_q(CT, "Types"), nsmap={None: CT})
+    etree.SubElement(workbook_relations, _q(REL, "Relationship"), Id="rId2",
+                     Type=OFFICE_REL + "/styles", Target="styles.xml")
+    etree.SubElement(types, _q(CT, "Override"), PartName="/xl/styles.xml",
+                     ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml")
     etree.SubElement(
         types,
         _q(CT, "Default"),
@@ -320,6 +395,7 @@ def _workbook(series: list[dict[str, Any]]) -> bytes:
             ("xl/workbook.xml", workbook),
             ("xl/_rels/workbook.xml.rels", workbook_relations),
             ("xl/worksheets/sheet1.xml", worksheet),
+            ("xl/styles.xml", _workbook_styles(formats, font_family)),
         ):
             package.writestr(name, _bytes(root))
     payload = out.getvalue()
@@ -429,12 +505,19 @@ def materialize_literal_chart_workbooks(
     workspace: str | Path,
     source_formula_required_slides: Iterable[int] = (),
     source_workbook_required_slides: Iterable[int] = (),
+    chart_sources: dict[str, str] | None = None,
+    presentation_font: str | None = None,
 ) -> dict[str, Any]:
     """Convert only literal charts into explicitly new, self-contained data snapshots."""
 
     input_path, output_path, receipt_path, _ = _validate_paths(
         source, destination, receipt, workspace
     )
+    if chart_sources is None:
+        chart_sources = {}
+    _require(isinstance(chart_sources, dict), "Chart sources must be a JSON object keyed by chart part")
+    chart_sources = {_text(k, "Chart part"): _text(v, f"Source for {k}").strip()
+                     for k, v in chart_sources.items()}
     original_bytes = input_path.read_bytes()
     original_sha = hashlib.sha256(original_bytes).hexdigest()
     try:
@@ -482,6 +565,7 @@ def materialize_literal_chart_workbooks(
         additions: dict[str, bytes] = {}
         converted = []
         preserved = []
+        missing_sources = []
         seen_parts = set()
 
         for slide in sorted(owner_slides):
@@ -625,17 +709,33 @@ def materialize_literal_chart_workbooks(
                             "categories": categories,
                             "values": values,
                             "category_kind": category_kind,
+                            "number_format": _worksheet_number_format(
+                                value_lit.findtext("c:formatCode", default="", namespaces=NS), values
+                            ),
                             "name": _series_name(series, ordinal),
                             "scatter": scatter,
                         }
                     )
 
+                if chart_part not in chart_sources:
+                    missing_sources.append(chart_part)
+                    continue
+                source_note = chart_sources[chart_part]
                 suffix = 1
                 while (
                     workbook_part := f"{SNAPSHOT_PREFIX}{suffix:03d}.xlsx"
                 ) in names or workbook_part in additions:
                     suffix += 1
-                additions[workbook_part] = _workbook(rows)
+                if presentation_font is None:
+                    from inspect_presentation_layout_geometry import inspect_presentation_font_policy
+                    slide_parts = list(GATE.logical_presentation_slides(archive).values())
+                    issues, inventory = inspect_presentation_font_policy(archive, slide_parts, {"font_inventory_only": True})
+                    fonts = inventory["primary_font_families"]
+                    _require(not issues and len(fonts) == 1, "Specify the presentation body font for the new chart workbook")
+                    presentation_font = fonts[0]
+                _require(isinstance(presentation_font, str) and 0 < len(presentation_font.strip()) <= 128
+                         and not re.search(r"[\x00-\x1f\x7f]", presentation_font), "Invalid chart workbook font")
+                additions[workbook_part] = _workbook(rows, source_note, presentation_font)
                 existing_ids = {
                     item.get("Id") for item in relation_root.findall("rel:Relationship", NS)
                 }
@@ -679,15 +779,22 @@ def materialize_literal_chart_workbooks(
                         "owner_slide": slide,
                         "chart_part": chart_part,
                         "workbook_part": workbook_part,
+                        "source_note": source_note,
                         "series_count": len(rows),
                         "point_count": sum(len(row["values"]) for row in rows),
                     }
                 )
 
         _require(
-            converted,
-            "No eligible self-contained literal native chart requires snapshot materialization",
+            not missing_sources,
+            "Missing chart source for " + ", ".join(missing_sources)
+            + ". Supply a plain-text note for each listed part in chartSources (CLI --chart-sources). "
+            "If the upstream source is unknown, identify where you obtained the values and say what is unknown.",
         )
+        if not converted:
+            raise NoLiteralChartsError("No eligible self-contained literal native chart requires snapshot materialization")
+        unused = chart_sources.keys() - {item["chart_part"] for item in converted}
+        _require(not unused, "Source mapping names an unconverted chart part: " + ", ".join(sorted(unused)))
         defaults = [
             child
             for child in types.findall("{" + CT + "}Default")
@@ -814,12 +921,30 @@ def materialize_literal_chart_workbooks(
             receipt_temporary.unlink(missing_ok=True)
 
 
+def _load_chart_sources(path: Path, workspace: Path) -> dict[str, str]:
+    _require(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(workspace.resolve())
+             and path.stat().st_size <= GATE.MAX_PART_BYTES,
+             "Chart sources must be a bounded local JSON file in the staged workspace")
+
+    def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = dict(pairs)
+        _require(len(result) == len(pairs), "Duplicate chart-part keys in source mapping")
+        return result
+
+    mapping = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    _require(isinstance(mapping, dict), "Chart sources must be a JSON object keyed by chart part")
+    return mapping
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Exact staged self-contained literal-chart PPTX")
     parser.add_argument("destination", type=Path, help="New private staged PPTX, never overwritten")
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
+    parser.add_argument("--presentation-font", help="Body family for newly created workbook cells")
+    parser.add_argument("--chart-sources", type=Path,
+                        help="Workspace JSON object mapping every converted chart-part path to its source text")
     parser.add_argument("--require-source-formulas-slide", action="append", type=int, default=[])
     parser.add_argument("--require-source-workbook-slide", action="append", type=int, default=[])
     args = parser.parse_args(argv)
@@ -829,8 +954,10 @@ def main(argv: list[str] | None = None) -> int:
             args.destination,
             receipt=args.receipt,
             workspace=args.workspace,
+            presentation_font=args.presentation_font,
             source_formula_required_slides=args.require_source_formulas_slide,
             source_workbook_required_slides=args.require_source_workbook_slide,
+            chart_sources=_load_chart_sources(args.chart_sources, args.workspace) if args.chart_sources else None,
         )
         print(json.dumps(result, sort_keys=True))
         return 0
@@ -842,7 +969,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
             file=sys.stderr,
         )
-        return 2
+        return 3 if isinstance(error, NoLiteralChartsError) else 2
 
 
 if __name__ == "__main__":

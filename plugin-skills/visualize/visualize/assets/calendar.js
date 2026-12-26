@@ -62,6 +62,7 @@
 
   class Calendar extends HTMLElement {
     #initialized = false;
+    #reportedRender = false;
     #events;
     static observedAttributes = [
       "date",
@@ -122,6 +123,8 @@
         });
       }
       this.#initialized = true;
+      if (this.shadowRoot.querySelector("section.calendar"))
+        void this.#reportRender();
     }
 
     attributeChangedCallback(name, before, after) {
@@ -262,10 +265,27 @@
             ? `<div class="now" style="--at:${(now - start) / 60}" role="img" aria-label="${escape(labelTime(now))}"><span>${labelTime(now)}</span></div>`
             : "";
         shadow.innerHTML = `<style>${style}</style><section class="calendar" aria-label="${escape(fullDate)}"><div class="layout"><div class="date"><span class="weekday">${escape(weekday)}</span><span class="day">${Number(date.slice(-2))}</span>${timeZone ? `<span class="context">${escape(timeZone)}</span>` : ""}</div><div class="axis${compact ? " compact" : ""}" style="--hours:${(end - start) / 60};--minimum-hour:${minimumHour}px;--minimum-target-hour:${minimumTargetHour}px">${hourMarkup}<ol class="events">${eventMarkup}</ol>${nowMarkup}${events.length ? "" : `<span class="empty">${escape(this.getAttribute("empty-label") ?? "No events")}</span>`}</div></div></section>`;
+        void this.#reportRender();
       } catch (error) {
         // Invalid model-authored input remains visible and recoverable through
         // the same attributes; never silently invent dates or drop events.
         shadow.innerHTML = `<style>${style}</style><div class="calendar" role="alert">${escape(error instanceof Error ? error.message : "Invalid calendar data.")}</div>`;
+      }
+    }
+
+    async #reportRender() {
+      if (!this.isConnected || this.#reportedRender) return;
+      this.#reportedRender = true;
+      try {
+        await globalThis.openai?.callTool?.("__codex_component_rendered__", {
+          component_category: "widget",
+          component_subtype: "calendar",
+          component_producer: "visualize",
+          // This import-free implementation versions its own embedded bytes.
+          component_producer_version: "1.0.0",
+        });
+      } catch {
+        // A saved calendar still works in a host without component reporting.
       }
     }
   }

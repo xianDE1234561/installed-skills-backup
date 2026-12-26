@@ -18,6 +18,9 @@ This reporter scans for:
 Usage
 -----
 python scripts/footnotes_report.py in.docx
+python scripts/footnotes_report.py in.docx --require-footnotes
+
+The check validates note presence and references, not factual support or coverage.
 """
 
 from __future__ import annotations
@@ -29,6 +32,41 @@ from lxml import etree
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 NS = {"w": W_NS}
+SPECIAL_NOTES = {"separator", "continuationSeparator", "continuationNotice"}
+
+
+def _notes(root: etree._Element, kind: str) -> list[etree._Element]:
+    return [
+        note
+        for note in root.findall(f"w:{kind}", NS)
+        if note.get(f"{{{W_NS}}}type", "normal") not in SPECIAL_NOTES
+    ]
+
+
+def check_notes(z: zipfile.ZipFile, *, require_footnotes: bool = False) -> list[str]:
+    """Check native note structure without inferring which claims need citations."""
+    doc = _read(z, "word/document.xml")
+    issues = []
+    for kind in ("footnote", "endnote"):
+        refs = [node.get(f"{{{W_NS}}}id") for node in doc.findall(f".//w:{kind}Reference", NS)]
+        part = f"word/{kind}s.xml"
+        notes = _notes(_read(z, part), kind) if part in z.namelist() else []
+        ids = [node.get(f"{{{W_NS}}}id") for node in notes]
+        if require_footnotes and kind == "footnote" and not refs:
+            issues.append(
+                "No native footnote references found; add citations for sourced body claims."
+            )
+        for ref in refs:
+            if ref is None or ref not in ids:
+                issues.append(f"Unresolved {kind} reference: {ref}")
+        for note in notes:
+            if not _note_text(note):
+                issues.append(f"Empty {kind}: {note.get(f'{{{W_NS}}}id')}")
+        for label, values in (("definition", ids), ("reference", refs)):
+            for value, count in Counter(values).items():
+                if count > 1:
+                    issues.append(f"Duplicate {kind} {label}: {value}")
+    return issues
 
 
 def _read(z: zipfile.ZipFile, name: str) -> etree._Element:
@@ -43,8 +81,7 @@ def _note_text(note_el: etree._Element) -> str:
 
 def _report_part(z: zipfile.ZipFile, part: str, kind: str) -> None:
     root = _read(z, part)
-    # Footnotes/endnotes define separators with id -1,0; real notes are >=1
-    notes = root.xpath(f".//w:{kind}[number(@w:id) >= 1]", namespaces=NS)
+    notes = _notes(root, kind)
     ids = [int(n.get(f"{{{W_NS}}}id")) for n in notes]
     print(
         f"[{part}] defined_{kind}s={len(ids)} ids={sorted(ids)[:10]}{'...' if len(ids) > 10 else ''}"
@@ -61,6 +98,14 @@ def main() -> None:
 
     ap = argparse.ArgumentParser()
     ap.add_argument("docx")
+    ap.add_argument(
+        "--check", action="store_true", help="Fail for unresolved, empty or duplicate notes."
+    )
+    ap.add_argument(
+        "--require-footnotes",
+        action="store_true",
+        help="Also fail when no native footnote references exist. Use when the chosen style requires them.",
+    )
     args = ap.parse_args()
 
     with zipfile.ZipFile(args.docx, "r") as z:
@@ -93,6 +138,16 @@ def main() -> None:
             _report_part(z, "word/endnotes.xml", "endnote")
         else:
             print("[word/endnotes.xml] MISSING")
+
+        if args.check or args.require_footnotes:
+            issues = check_notes(z, require_footnotes=args.require_footnotes)
+            for issue in issues:
+                print(f"[FAIL] {issue}")
+            if issues:
+                raise SystemExit(1)
+            print(
+                "[OK] native note check passed; review claim coverage and source support separately"
+            )
 
 
 if __name__ == "__main__":

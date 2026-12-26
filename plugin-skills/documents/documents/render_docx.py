@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Sequence, cast
 from zipfile import ZipFile, ZipInfo
 
+from lxml import etree
 from pdf2image import convert_from_path, pdfinfo_from_path
 
 TWIPS_PER_INCH: int = 1440
@@ -105,6 +106,53 @@ def _zipinfo_with_filename(info: ZipInfo, filename: str) -> ZipInfo:
     return out
 
 
+def _footnote_parts_for_rendering(zf: ZipFile) -> dict[str, bytes]:
+    """Permute IDs on both sides of a one-to-one footnote mapping for LibreOffice."""
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    id_attr = f"{w}id"
+    # Keep namespace prefixes and declarations used in attribute values like mc:Ignorable.
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    try:
+        document = etree.fromstring(_read_ooxml_member(zf, "word/document.xml"), parser)
+        refs = document.findall(f"{w}body//{w}footnoteReference")
+        ids = [int(ref.attrib[id_attr]) for ref in refs]
+        ordered_ids = sorted(ids)
+        if ids == ordered_ids:
+            return {}
+
+        footnotes = etree.fromstring(_read_ooxml_member(zf, "word/footnotes.xml"), parser)
+        # LibreOffice selects one alternate branch, so XML order may differ from reading order.
+        alternate = "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent"
+        if (
+            document.find(f"{w}body//{alternate}//{w}footnoteReference") is not None
+            or footnotes.find(f".//{alternate}//{w}footnote") is not None
+        ):
+            return {}
+
+        notes = footnotes.findall(f"{w}footnote")
+        by_id = {int(note.attrib[id_attr]): note for note in notes}
+    except (etree.XMLSyntaxError, KeyError, ValueError):
+        # Leave malformed input to the existing converter.
+        return {}
+
+    if document.getroottree().docinfo.doctype or footnotes.getroottree().docinfo.doctype:
+        return {}
+    normal_ids = [key for key, note in by_id.items() if note.get(f"{w}type", "normal") == "normal"]
+    if len(by_id) != len(notes) or sorted(normal_ids) != ordered_ids:
+        return {}
+
+    # LibreOffice can assign bodies in numeric ID order. Join by the original ID
+    # before assigning that pair an ascending ID, irrespective of definition order.
+    for ref, old_id, new_id in zip(refs, ids, ordered_ids, strict=True):
+        ref.set(id_attr, str(new_id))
+        by_id[old_id].set(id_attr, str(new_id))
+
+    return {
+        "word/document.xml": etree.tostring(document, encoding="UTF-8", xml_declaration=True),
+        "word/footnotes.xml": etree.tostring(footnotes, encoding="UTF-8", xml_declaration=True),
+    }
+
+
 def make_renderable_docx_copy(
     input_path: str, *, verbose: bool = False
 ) -> tuple[str, tempfile.TemporaryDirectory[str] | None]:
@@ -113,26 +161,32 @@ def make_renderable_docx_copy(
     Some generators incorrectly write zip entries such as ``word\\document.xml`` and
     ``_rels\\.rels``. Word may still open those files, but python zip readers and
     headless conversion tools expect canonical OOXML member names with ``/``.
-    When detected, rewrite a temporary copy with normalized separators.
+    Use the same temporary copy to work around LibreOffice mispairing footnotes
+    when references are out of numeric ID order. Never change the source file.
     """
 
     if not input_path.lower().endswith((".docx", ".docm", ".dotx", ".dotm")):
         return input_path, None
 
+    replacements: dict[str, bytes] = {}
+    temp_dir: tempfile.TemporaryDirectory[str] | None = None
     try:
         with ZipFile(input_path, "r") as zf:
             infos = zf.infolist()
             normalized_names = [info.filename.replace("\\", "/") for info in infos]
-            should_repair = any(
+            repair_paths = any(
                 info.filename != normalized_name
                 for info, normalized_name in zip(infos, normalized_names)
             )
-            if not should_repair or "word/document.xml" not in normalized_names:
+            if "word/document.xml" not in normalized_names:
+                return input_path, None
+            unique_paths = len(set(normalized_names)) == len(infos)
+            if unique_paths and "word/footnotes.xml" in normalized_names:
+                replacements = _footnote_parts_for_rendering(zf)
+            if not repair_paths and not replacements:
                 return input_path, None
 
-            temp_dir: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory(
-                prefix="render_docx_ooxml_"
-            )
+            temp_dir = tempfile.TemporaryDirectory(prefix="render_docx_ooxml_")
             repaired_path = join(temp_dir.name, basename(input_path))
             seen: set[str] = set()
             with ZipFile(repaired_path, "w") as zout:
@@ -145,15 +199,22 @@ def make_renderable_docx_copy(
                             )
                         continue
                     seen.add(normalized_name)
-                    zout.writestr(
-                        _zipinfo_with_filename(info, normalized_name),
-                        zf.read(info.filename),
-                    )
+                    data = replacements.get(normalized_name)
+                    if data is None:
+                        data = zf.read(info.filename)
+                    zout.writestr(_zipinfo_with_filename(info, normalized_name), data)
     except Exception:
+        if temp_dir is not None:
+            temp_dir.cleanup()
+        if replacements:
+            # Never retry a known mispaired document after a copy failure.
+            raise
         return input_path, None
 
-    if verbose:
+    if verbose and repair_paths:
         print(f"[render_docx] Repaired OOXML zip member paths: {input_path} -> {repaired_path}")
+    if verbose and replacements:
+        print(f"[render_docx] Normalized footnote IDs for LibreOffice in {repaired_path}")
     return repaired_path, temp_dir
 
 

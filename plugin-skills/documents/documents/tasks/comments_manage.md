@@ -11,7 +11,7 @@ Common situations:
 > Word "resolved" state is not reliably round-trippable with `python-docx` alone. This skill focuses on **reliable** operations.
 
 ## Adding comments (true Word comments)
-If the task is to *insert* new comments (not just extract/strip), use the OOXML-level guide: `ooxml/comments.md` (via `scripts/docx_ooxml_patch.py`).
+If the task is to *insert* new comments (not just extract/strip), follow [Word comment implementation](../ooxml/comments.md), which uses `scripts/docx_ooxml_patch.py`.
 
 ## Add comments at scale (review mode)
 For programmatic review injection (multiple comments across the document), use:

@@ -55,6 +55,53 @@ def _qn(prefix: str, local: str) -> str:
     raise ValueError(prefix)
 
 
+def replace_plain_text(paragraph: etree._Element, old: str, new: str) -> None:
+    """Replace one plain-text span without discarding template character formatting.
+
+    Reject ambiguous matches, mixed run properties, and structured content before
+    changing anything. Callers must edit those spans or structures explicitly.
+    """
+    if paragraph.tag != _qn("w", "p") or not old:
+        raise ValueError("Expected a paragraph and nonempty source text")
+    if any(char in new for char in "\t\r\n"):
+        raise ValueError("Use explicit Word elements for tabs and line breaks")
+    nodes = []
+    for child in paragraph:
+        if child.tag == _qn("w", "pPr"):
+            continue
+        if child.tag != _qn("w", "r") or any(
+            item.tag not in {_qn("w", "rPr"), _qn("w", "t")} for item in child
+        ):
+            raise ValueError("Edit structured content explicitly; expected plain-text runs")
+        nodes.extend(child.findall("w:t", NS))
+    text = "".join(node.text or "" for node in nodes)
+    start = text.find(old)
+    if start < 0 or text.find(old, start + 1) >= 0:
+        raise ValueError("Source text must match exactly once in the paragraph")
+    end = start + len(old)
+    offset = 0
+    selected = []
+    for node in nodes:
+        value = node.text or ""
+        if offset < end and offset + len(value) > start:
+            selected.append((node, offset, value))
+        offset += len(value)
+    properties = []
+    for node, _, _ in selected:
+        props = node.getparent().find("w:rPr", NS)
+        properties.append(etree.tostring(props, with_tail=False) if props is not None else b"")
+    if len(set(properties)) != 1:
+        raise ValueError(
+            "Replacement crosses different character formatting; edit each span separately"
+        )
+    for index, (node, offset, value) in enumerate(selected):
+        prefix = value[: max(0, start - offset)]
+        suffix = value[max(0, end - offset) :]
+        node.text = prefix + (new if index == 0 else "") + suffix
+        if node.text[:1].isspace() or node.text[-1:].isspace():
+            node.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+
+
 def iso_now() -> str:
     # Word likes a Z suffix.
     return _dt.datetime.utcnow().replace(microsecond=0).isoformat() + "Z"

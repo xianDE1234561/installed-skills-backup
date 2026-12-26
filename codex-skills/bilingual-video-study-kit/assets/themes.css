@@ -1,0 +1,59 @@
+:root {
+  --ink: #222833;
+  --muted: #465767;
+  --note-ink: #3a5260;
+  --paper: #ffffff;
+  --print-surround: #edf0f3;
+  --screen-surround: #f4f6f8;
+  --accent: #1d4c59;
+  --accent-hover: #143742;
+  --control: #2b6873;
+  --control-ink: #18434d;
+  --active-border: #2d6873;
+  --active-paper: #e1eff1;
+  --rule: #e3e8eb;
+  --rule-strong: #a4b5ba;
+  --control-border: #95b0b5;
+  --shell-shadow: #25303926;
+  --warning: #9c351e;
+  --chinese: "Noto Sans CJK SC", "Source Han Sans SC", "Noto Sans SC", "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+  --english: Georgia, "Times New Roman", serif;
+  --heading: var(--chinese);
+  --timecode: "Cascadia Mono", Consolas, monospace;
+}
+[data-theme="pmqs"] {
+  --ink: #1c2520;
+  --muted: #4d5d55;
+  --note-ink: #394c42;
+  --print-surround: #edf2ee;
+  --screen-surround: #f1f5f2;
+  --accent: #174b3b;
+  --accent-hover: #103a2d;
+  --control: #1c5945;
+  --control-ink: #174535;
+  --active-border: #296d53;
+  --active-paper: #e4f0e9;
+  --rule: #d8e2dc;
+  --rule-strong: #9db4a7;
+  --control-border: #92ad9e;
+  --shell-shadow: #19322821;
+}
+[data-theme="masterclass"] {
+  --ink: #2b2622;
+  --muted: #62574d;
+  --note-ink: #57483c;
+  --paper: #fffdf8;
+  --print-surround: #f1e9dd;
+  --screen-surround: #f6efe5;
+  --accent: #913f32;
+  --accent-hover: #733025;
+  --control: #953f32;
+  --control-ink: #7d3428;
+  --active-border: #a85845;
+  --active-paper: #f8e8dc;
+  --rule: #e5dacc;
+  --rule-strong: #bfa795;
+  --control-border: #bca694;
+  --shell-shadow: #47302125;
+  --heading: "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", Georgia, serif;
+}

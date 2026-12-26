@@ -12,16 +12,6 @@ description: "Read, create, inspect, render, and verify PDF files where visual l
 - Fill and validate interactive PDF forms.
 - Validate final rendering before delivery.
 
-## Tools + Contract Requirements
-
-Immediately before the first create/edit authoring command, run `mark_artifact_operation_started.mjs` successfully exactly once using the command below. Do not run it for read-only work. For edits, replace `create` with `edit`; adjust the expected count and output format to match the requested outputs.
-
-
-
-```bash
-node container_tools/mark_artifact_operation_started.mjs --operation-kind create --expected-output-count 1 --output-format pdf
-```
-
 ## Workflow
 
 1. Prefer visual review: render PDF pages to PNGs and inspect them.
@@ -30,6 +20,20 @@ node container_tools/mark_artifact_operation_started.mjs --operation-kind create
 2. Use `reportlab` to generate PDFs when creating new documents.
 3. Use `pdfplumber` or `pypdf` for text extraction and quick checks; do not rely on text extraction for layout fidelity.
 4. After each meaningful update, re-render pages and verify alignment, spacing, and legibility.
+
+### Preserve Chinese, Japanese, and Korean text
+
+For an editable HTML report and its PDF, print the same HTML with its print styles and fonts when browser printing is available. If the fallback draws text with PyMuPDF and embeds a Noto CJK OpenType/CFF face, start from the original face for each weight. When subsetting with FontTools before embedding, retain the glyph IDs. Its default subset renumbers glyphs while the CFF character IDs retain their original values. The PDF can then extract the intended text and paint unrelated glyphs or blank space.
+
+```python
+from fontTools import subset
+
+subsetter = subset.Subsetter(options=subset.Options(retain_gids=True))
+subsetter.populate(text=all_drawn_text)  # Include headings, labels and page numbers.
+subsetter.subset(face)
+```
+
+For this PyMuPDF fallback, save and embed the resulting face. Poppler can display the intended text even when other viewers paint the wrong glyphs. Reopen the final PDF in PyMuPDF, render a page containing each font and weight with `page.get_pixmap()`, and read a representative source phrase in the saved images. If any characters differ from the source, regenerate with the original face or an embedded TrueType font covering the text and check the images again.
 
 ## Fill And Validate AcroForms
 
